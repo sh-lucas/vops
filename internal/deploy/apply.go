@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -553,11 +554,12 @@ func (e *Engine) startAs(ctx context.Context, d *desired, canary *store.Release)
 	if logDriver.name == "journald" {
 		args = append(args, "--log-driver", "journald", "--log-opt", "tag=vops."+compose.Slug(sp.Project)+"."+sp.Service)
 	}
-	args = append(args, sp.Args...)
+	specArgs, secrets := hideSecrets(sp.Args)
+	args = append(args, specArgs...)
 	args = append(args, d.image)
 	args = append(args, sp.Cmd...)
 	r.started = time.Now()
-	id, err := podman.Run(ctx, args...)
+	id, err := podman.RunEnv(ctx, secrets, args...)
 	if err != nil {
 		// podman may have created the container before failing to start it
 		e.expect(r.name)
@@ -566,6 +568,26 @@ func (e *Engine) startAs(ctx context.Context, d *desired, canary *store.Release)
 	}
 	r.id = id
 	return r, nil
+}
+
+var (
+	secretName = regexp.MustCompile(`(?i)(pass|pwd|secret|token|key|cred|private|auth|salt|cookie|url|uri|dsn)`)
+	podmanName = regexp.MustCompile(`(?i)^_?(container|docker|podman|registry|storage|xauth|ssh_)`) // podman or its libraries may read these
+)
+
+// hideSecrets moves the values of secret-looking variables from the args (`ps` shows them to every user of the
+// host while podman starts the container) to podman's environment. sp.Args stays as is: it feeds the hash.
+func hideSecrets(specArgs []string) (args, env []string) {
+	args = slices.Clone(specArgs)
+	for i := 0; i+1 < len(args) && args[i] == "-e"; i += 2 { // spec puts them first
+		k, _, _ := strings.Cut(args[i+1], "=")
+		if _, ours := os.LookupEnv(k); ours || !secretName.MatchString(k) || podmanName.MatchString(k) {
+			continue
+		}
+		env = append(env, args[i+1])
+		args[i+1] = k
+	}
+	return args, env
 }
 
 // waitReady: compose healthcheck > x-vops.health > any http answer on the port > still running after 2s.
