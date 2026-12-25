@@ -36,27 +36,29 @@ func TestDriftNotes(t *testing.T) {
 	}
 	git(dir, "init", "-q", "-b", "main", repo)
 	first := commit(repo)
-	check("not linked to a host", hostDrift(repo, "0123456789ab"), "")
+	const host = "ssh://host/~/vops"
+	check("not linked to a host", hostDrift(repo, host, "0123456789ab"), "")
 	check("no upstream", originDrift(repo), "")
 
 	git(dir, "clone", "-q", "--bare", repo, filepath.Join(dir, "origin.git"))
 	git(dir, "clone", "-q", repo, other)
 	git(repo, "remote", "add", "origin", filepath.Join(dir, "origin.git"))
-	git(repo, "remote", "add", "vops", "ssh://host/~/vops")
+	git(repo, "remote", "add", "vops", host)
 	git(repo, "fetch", "-q", "origin")
 	git(repo, "branch", "-q", "-u", "origin/main")
-	check("same as the host", hostDrift(repo, first), "")
+	check("same as the host", hostDrift(repo, host, first), "")
 	check("pushed", originDrift(repo), "")
 
 	second := commit(repo)
-	check("one ahead", hostDrift(repo, first), "1 commit here not on the host yet")
+	check("one ahead", hostDrift(repo, host, first), "1 commit here not on the host yet")
+	check("--host another one", hostDrift(repo, "ssh://other/~/vops", first), "")
 	check("one ahead of origin", originDrift(repo), "1 commit not pushed to origin/main")
 	commit(repo)
-	check("two ahead", hostDrift(repo, first), "2 commits here")
+	check("two ahead", hostDrift(repo, host, first), "2 commits here")
 	git(repo, "checkout", "-q", first)
-	check("behind", hostDrift(repo, second), "the host has 1 commit this branch doesn't")
+	check("behind", hostDrift(repo, host, second), "the host has 1 commit this branch doesn't")
 	check("detached", originDrift(repo), "")
-	check("unknown commit", hostDrift(repo, commit(other)), "which this repo doesn't have yet")
+	check("unknown commit", hostDrift(repo, host, commit(other)), "which this repo doesn't have yet")
 }
 
 func TestHeadLine(t *testing.T) {

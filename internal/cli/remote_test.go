@@ -46,7 +46,8 @@ func TestShareConnection(t *testing.T) {
 		body   string
 		shared bool
 	}{
-		"up":           {"echo vops; cat", true},
+		"up":           {`for a; do case "$a" in ControlPath=*) : > "${a#ControlPath=}";; esac; done; echo vops; cat`, true},
+		"no socket":    {"echo vops; cat", false}, // a VOPS_SSH without ControlMaster
 		"refused":      {"exit 255", false},
 		"other output": {"echo welcome; cat", false}, // a forced command, a noisy login
 	} {
@@ -56,7 +57,6 @@ func TestShareConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("VOPS_SSH", script)
-			t.Setenv("TMPDIR", t.TempDir())
 			r := &Remote{Host: "me@host"}
 			stop := r.share()
 			control := sshControl
@@ -64,13 +64,16 @@ func TestShareConnection(t *testing.T) {
 				t.Errorf("git ssh command: %s", r.GitSSH())
 			}
 			if c.shared {
+				if !strings.HasSuffix(control, "/%C") {
+					t.Errorf("one socket per host, or git could reach another one through it: %s", control)
+				}
 				if st, err := os.Stat(filepath.Dir(control)); err != nil || st.Mode().Perm() != 0o700 {
 					t.Errorf("the socket's dir must be private: %v %v", st, err)
 				}
 			}
 			stop()
-			if left, _ := os.ReadDir(os.Getenv("TMPDIR")); len(left) > 0 || strings.Contains(r.GitSSH(), "Control") {
-				t.Errorf("left behind: %v, %s", left, r.GitSSH())
+			if _, err := os.Stat(filepath.Dir(control)); c.shared && err == nil || strings.Contains(r.GitSSH(), "Control") {
+				t.Errorf("left behind: %s, %s", control, r.GitSSH())
 			}
 		})
 	}

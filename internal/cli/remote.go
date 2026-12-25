@@ -49,37 +49,41 @@ var sshControl string
 
 // share opens one ssh connection for every command until stop: a sync runs 5 to 7 of them, each with its own
 // handshake (and a firewall like `ufw limit ssh` refuses the 6th in 30s). It is only a shortcut: on any problem
-// the commands connect on their own and report it.
+// the commands connect on their own, ask for the passphrase and report what is wrong.
 func (r *Remote) share() (stop func()) {
+	none := func() {}
 	if runtime.GOOS == "windows" { // its ssh has no ControlMaster
-		return func() {}
+		return none
 	}
-	dir, err := os.MkdirTemp("", "vops-ssh-")
+	dir, err := os.MkdirTemp("/tmp", "vops-ssh-") // not TMPDIR: unix socket paths are limited to ~100 chars
 	if err != nil {
-		return func() {}
+		return none
 	}
-	control := filepath.Join(dir, "s")
+	control := filepath.Join(dir, "%C") // a hash of user, host and port: git may also reach other hosts (submodules, hooks)
 	// cat ends when our side of stdin closes, so the connection never outlives this process
-	cmd := exec.Command(sshBin(), append(r.sshOpts(), "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-o", "ControlPath="+control, "--", r.Host, "echo vops; cat")...)
+	cmd := exec.Command(sshBin(), append(r.sshOpts(), "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-o", "ControlPath="+control,
+		"--", r.Host, "echo vops; cat")...)
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
+	if cmd.Start() != nil {
+		os.RemoveAll(dir)
+		return none
+	}
 	stop = func() {
 		sshControl = ""
-		if cmd.Process != nil {
-			stdin.Close()
-			cmd.Process.Kill()
-			cmd.Wait()
-		}
+		stdin.Close()
+		cmd.Process.Kill()
+		cmd.Wait()
 		os.RemoveAll(dir)
 	}
-	if cmd.Start() != nil {
-		return stop
-	}
-	timeout := time.AfterFunc(30*time.Second, func() { cmd.Process.Kill() })
+	// closing stdout too: a VOPS_SSH wrapper's child may outlive it and hold the pipe
+	timeout := time.AfterFunc(30*time.Second, func() { cmd.Process.Kill(); stdout.Close() })
 	line, _ := bufio.NewReader(stdout).ReadString('\n')
-	if timeout.Stop() && line == "vops\n" {
-		sshControl = control
+	if socket, _ := os.ReadDir(dir); !timeout.Stop() || line != "vops\n" || len(socket) == 0 {
+		stop()
+		return none
 	}
+	sshControl = control
 	return stop
 }
 

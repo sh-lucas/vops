@@ -33,10 +33,11 @@ func (h *headLine) Write(p []byte) (int, error) {
 }
 
 func noteHost(g globals, commit string) {
-	if r, err := g.remote(); err != nil || r == nil {
+	r, err := g.remote()
+	if err != nil || r == nil {
 		return
 	}
-	if s := hostDrift(repoRoot(), commit); s != "" {
+	if s := hostDrift(repoRoot(), r.GitURL(), commit); s != "" {
 		fmt.Fprintln(os.Stderr, "note:", s)
 	}
 }
@@ -47,9 +48,9 @@ func noteOrigin(root string) {
 	}
 }
 
-// hostDrift compares HEAD with the commit the host is at ("" = same, or not the repo linked to the host).
-func hostDrift(root, commit string) string {
-	if _, err := output(root, "git", "remote", "get-url", "vops"); root == "" || commit == "" || err != nil {
+// hostDrift compares HEAD with the commit the host is at ("" = same, or the repo is linked to another host).
+func hostDrift(root, host, commit string) string {
+	if url, _ := output(root, "git", "remote", "get-url", "vops"); root == "" || commit == "" || url != host {
 		return ""
 	}
 	if _, err := output(root, "git", "cat-file", "-e", commit+"^{commit}"); err != nil {
