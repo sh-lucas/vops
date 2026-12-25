@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Remote is a host reachable over ssh.
@@ -34,7 +38,49 @@ func (r *Remote) sshOpts() []string {
 	if r.Key != "" {
 		opts = append(opts, "-i", expandHome(r.Key), "-o", "IdentitiesOnly=yes")
 	}
+	if sshControl != "" {
+		opts = append(opts, "-o", "ControlMaster=no", "-o", "ControlPath="+sshControl)
+	}
 	return opts
+}
+
+// sshControl is the socket of the connection opened by share. Without one listening there, ssh connects by itself.
+var sshControl string
+
+// share opens one ssh connection for every command until stop: a sync runs 5 to 7 of them, each with its own
+// handshake (and a firewall like `ufw limit ssh` refuses the 6th in 30s). It is only a shortcut: on any problem
+// the commands connect on their own and report it.
+func (r *Remote) share() (stop func()) {
+	if runtime.GOOS == "windows" { // its ssh has no ControlMaster
+		return func() {}
+	}
+	dir, err := os.MkdirTemp("", "vops-ssh-")
+	if err != nil {
+		return func() {}
+	}
+	control := filepath.Join(dir, "s")
+	// cat ends when our side of stdin closes, so the connection never outlives this process
+	cmd := exec.Command(sshBin(), append(r.sshOpts(), "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-o", "ControlPath="+control, "--", r.Host, "echo vops; cat")...)
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	stop = func() {
+		sshControl = ""
+		if cmd.Process != nil {
+			stdin.Close()
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+		os.RemoveAll(dir)
+	}
+	if cmd.Start() != nil {
+		return stop
+	}
+	timeout := time.AfterFunc(30*time.Second, func() { cmd.Process.Kill() })
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	if timeout.Stop() && line == "vops\n" {
+		sshControl = control
+	}
+	return stop
 }
 
 // GitSSH is the GIT_SSH_COMMAND that reaches the same host.

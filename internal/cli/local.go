@@ -296,10 +296,11 @@ func cmdSync(g globals, args []string) error {
 	if err := ensureGitRemote(root, r); err != nil {
 		return err
 	}
-	env := []string{"GIT_SSH_COMMAND=" + r.GitSSH()}
 	if _, err := output(root, "git", "rev-parse", "--verify", "-q", "HEAD"); err != nil {
 		return errors.New("nothing committed yet")
 	}
+	defer r.share()()
+	env := []string{"GIT_SSH_COMMAND=" + r.GitSSH()}
 	if dirty, _ := output(root, "git", "status", "--porcelain"); dirty != "" {
 		fmt.Fprintln(os.Stderr, "note: uncommitted changes are not synced")
 	}
