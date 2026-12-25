@@ -171,3 +171,25 @@ func TestInvalidKeyIsKept(t *testing.T) {
 		t.Fatalf("a missing key is generated: %d bytes", len(b))
 	}
 }
+
+// It has password and token hashes: other local users must not read it, also one created by an older vops.
+func TestDatabaseIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vops.db")
+	for range 2 {
+		db, err := Open(path, filepath.Join(dir, "key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetMeta("k", "v"); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{path, path + "-wal", path + "-shm"} {
+			if st, err := os.Stat(f); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("%s: %v %v, want 0600", filepath.Base(f), st.Mode(), err)
+			}
+		}
+		db.Close()
+		os.Chmod(path, 0o644)
+	}
+}

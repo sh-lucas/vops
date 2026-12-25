@@ -5,6 +5,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -153,7 +154,9 @@ func dispatch(g globals, cmd string, rest []string) (err error) {
 		err = cmdRollback(g, rest)
 	case "preview":
 		err = cmdPreview(g, rest)
-	case "status", "plan", "logs", "restart", "enable", "disable", "registry", "events", "notifications", "audit", "history", "unpin", "releases":
+	case "plan":
+		err = planHere(g, rest)
+	case "status", "logs", "restart", "enable", "disable", "registry", "events", "notifications", "audit", "history", "unpin", "releases":
 		err = forward(g, cmd, rest, os.Stdin, os.Stdout)
 	default:
 		err = fmt.Errorf("unknown command %q\n\n%s", cmd, usage)
@@ -320,11 +323,13 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		msg := strings.TrimSpace(string(b))
-		if i := strings.Index(msg, `"error":"`); i >= 0 {
-			msg = strings.TrimSuffix(strings.TrimSuffix(msg[i+9:], "}"), `"`)
+		var e struct {
+			Error string `json:"error"`
 		}
-		return nil, errors.New(msg)
+		if json.Unmarshal(b, &e) != nil || e.Error == "" {
+			e.Error = strings.TrimSpace(string(b))
+		}
+		return nil, errors.New(e.Error)
 	}
 	return resp, nil
 }

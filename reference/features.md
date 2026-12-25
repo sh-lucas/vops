@@ -43,6 +43,8 @@ Inside a linked repo commands run on the host over ssh (`sync`, `apply` and `ins
 ## Git sync
 - `vops sync`: `git pull` from the host, `git push`, plan, confirm, apply. `-y` for CI.
 - Several people (or CI) can push; sync merges the host's commits first.
+- `vops plan` and `apply` are about the host's commit: a note says when this repo has commits the host doesn't (or the reverse). `sync` and `env set|rm` say when commits aren't pushed to the branch's upstream (GitHub).
+- Changing a bind-mounted config file doesn't deploy anything: the plan and `vops status` say which service still has the old one (`vops restart <project> <service>`).
 - Plain `git push vops` works too; the dashboard then shows "the host differs from git" with an apply button.
 - Login: `vops-lock.yml` (gitignored, written by `install`) or `--host user@host --ssh-key path`. See [reference/ci.md](reference/ci.md) for GitHub Actions.
 

@@ -11,6 +11,35 @@ import (
 	"time"
 )
 
+func TestJournalLongAndRawLines(t *testing.T) {
+	if _, err := exec.LookPath("systemd-cat"); err != nil {
+		t.Skip("no journald")
+	}
+	project := fmt.Sprintf("logtest%d", time.Now().UnixNano())
+	long, colored := strings.Repeat("x", 6000), "\x1b[31mred\x1b[0m \xff" // journalctl's json drops the first without --all, and makes the second an array
+	cat := exec.Command("systemd-cat", "-t", "vops."+project+".svc")
+	cat.Stdin = strings.NewReader(long + "\n" + colored + "\n")
+	if err := cat.Run(); err != nil {
+		t.Skip("systemd-cat:", err)
+	}
+	var got []string
+	for range 50 {
+		rec := httptest.NewRecorder()
+		if ok, _ := (&Daemon{}).journal(context.Background(), rec, project, []string{"svc"}, logQuery{N: 10}); ok {
+			if got = strings.Split(strings.TrimSuffix(rec.Body.String(), "\n"), "\n"); len(got) == 2 {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(got) != 2 {
+		t.Skipf("journal not readable here (%d lines)", len(got))
+	}
+	if !strings.HasSuffix(got[0], "| "+long) || !strings.HasSuffix(got[1], "| "+colored) {
+		t.Fatalf("got %d and %d bytes: %.60q %q", len(got[0]), len(got[1]), got[0], got[1])
+	}
+}
+
 // TestJournalPaging writes lines to the real journal (skipped without one) and pages back through them.
 func TestJournalPaging(t *testing.T) {
 	if _, err := exec.LookPath("systemd-cat"); err != nil {

@@ -25,16 +25,28 @@ func Bin() string {
 
 // Run runs podman and returns trimmed stdout. Errors carry stderr.
 func Run(ctx context.Context, args ...string) (string, error) {
-	return RunIn(ctx, nil, args...)
+	return run(ctx, nil, nil, args...)
 }
 
 // RunIn is Run with stdin.
 func RunIn(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
+	return run(ctx, stdin, nil, args...)
+}
+
+// RunEnv is Run with more variables ("K=V") in podman's own environment, for `-e K` args.
+func RunEnv(ctx context.Context, env []string, args ...string) (string, error) {
+	return run(ctx, nil, env, args...)
+}
+
+func run(ctx context.Context, stdin io.Reader, env []string, args ...string) (string, error) {
 	limit := Timeout(args)
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, Bin(), args...)
 	cmd.WaitDelay = 5 * time.Second // a child (conmon) holding the pipes open must not hang us either
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = &out, &errb, stdin
 	if err := cmd.Run(); err != nil {
@@ -82,6 +94,7 @@ type Container struct {
 	State    string            `json:"State"`
 	Status   string            `json:"Status"`
 	Created  int64             `json:"Created"`
+	Started  int64             `json:"StartedAt"` // unix seconds
 	Labels   map[string]string `json:"Labels"`
 	Exited   bool              `json:"Exited"`
 	ExitCode int               `json:"ExitCode"`
@@ -112,6 +125,29 @@ func PS(ctx context.Context, labels ...string) ([]Container, error) {
 		return nil, fmt.Errorf("podman ps: %w", err)
 	}
 	return cs, nil
+}
+
+// Networks lists every network with its labels (one call instead of an inspect per network).
+func Networks(ctx context.Context) (map[string]map[string]string, error) {
+	out, err := Run(ctx, "network", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var ns []struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	}
+	if out == "" {
+		out = "[]"
+	}
+	if err := json.Unmarshal([]byte(out), &ns); err != nil {
+		return nil, fmt.Errorf("podman network ls: %w", err)
+	}
+	labels := make(map[string]map[string]string, len(ns))
+	for _, n := range ns {
+		labels[n.Name] = n.Labels
+	}
+	return labels, nil
 }
 
 // ImageID returns the id of a local image, or "" if it is not present.

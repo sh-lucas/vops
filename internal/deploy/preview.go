@@ -299,7 +299,8 @@ func (e *Engine) planPreview(ctx context.Context, pv store.Preview, domain strin
 	if err != nil {
 		return pp, err
 	}
-	return pp, e.planProject(ctx, pp, source{root: root, files: files, env: env, images: pv.Images, services: pv.Services}, domain, warns)
+	nets, _ := podman.Networks(ctx)
+	return pp, e.planProject(ctx, pp, source{root: root, files: files, env: env, images: pv.Images, services: pv.Services, nets: nets}, domain, warns)
 }
 
 // previewEnv is a preview's env: preview.env (committed, not secret) overridden by the project's preview

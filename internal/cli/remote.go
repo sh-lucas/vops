@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Remote is a host reachable over ssh.
@@ -34,7 +38,53 @@ func (r *Remote) sshOpts() []string {
 	if r.Key != "" {
 		opts = append(opts, "-i", expandHome(r.Key), "-o", "IdentitiesOnly=yes")
 	}
+	if sshControl != "" {
+		opts = append(opts, "-o", "ControlMaster=no", "-o", "ControlPath="+sshControl)
+	}
 	return opts
+}
+
+// sshControl is the socket of the connection opened by share. Without one listening there, ssh connects by itself.
+var sshControl string
+
+// share opens one ssh connection for every command until stop: a sync runs 5 to 7 of them, each with its own
+// handshake (and a firewall like `ufw limit ssh` refuses the 6th in 30s). It is only a shortcut: on any problem
+// the commands connect on their own, ask for the passphrase and report what is wrong.
+func (r *Remote) share() (stop func()) {
+	none := func() {}
+	if runtime.GOOS == "windows" { // its ssh has no ControlMaster
+		return none
+	}
+	dir, err := os.MkdirTemp("/tmp", "vops-ssh-") // not TMPDIR: unix socket paths are limited to ~100 chars
+	if err != nil {
+		return none
+	}
+	control := filepath.Join(dir, "%C") // a hash of user, host and port: git may also reach other hosts (submodules, hooks)
+	// cat ends when our side of stdin closes, so the connection never outlives this process
+	cmd := exec.Command(sshBin(), append(r.sshOpts(), "-T", "-o", "BatchMode=yes", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-o", "ControlPath="+control,
+		"--", r.Host, "echo vops; cat")...)
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if cmd.Start() != nil {
+		os.RemoveAll(dir)
+		return none
+	}
+	stop = func() {
+		sshControl = ""
+		stdin.Close()
+		cmd.Process.Kill()
+		cmd.Wait()
+		os.RemoveAll(dir)
+	}
+	// closing stdout too: a VOPS_SSH wrapper's child may outlive it and hold the pipe
+	timeout := time.AfterFunc(30*time.Second, func() { cmd.Process.Kill(); stdout.Close() })
+	line, _ := bufio.NewReader(stdout).ReadString('\n')
+	if socket, _ := os.ReadDir(dir); !timeout.Stop() || line != "vops\n" || len(socket) == 0 {
+		stop()
+		return none
+	}
+	sshControl = control
+	return stop
 }
 
 // GitSSH is the GIT_SSH_COMMAND that reaches the same host.

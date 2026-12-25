@@ -214,7 +214,7 @@ func (d *Daemon) API(trusted bool) http.Handler {
 		if err := validProject(in.Project, in.Service, true); err != nil {
 			return err
 		}
-		if err := d.Engine.Restart(r.Context(), in.Project, in.Service); err != nil {
+		if err := d.Engine.Restart(context.WithoutCancel(r.Context()), in.Project, in.Service); err != nil {
 			return err
 		}
 		writeJSON(w, map[string]bool{"ok": true})
@@ -590,7 +590,7 @@ func (d *Daemon) API(trusted bool) http.Handler {
 		if err != nil {
 			return fmt.Errorf("invalid id")
 		}
-		if err := d.Engine.DeleteSnapshot(r.Context(), id); err != nil {
+		if err := d.Engine.DeleteSnapshot(context.WithoutCancel(r.Context()), id); err != nil {
 			return err
 		}
 		writeJSON(w, map[string]bool{"ok": true})
