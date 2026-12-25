@@ -20,9 +20,9 @@ func TestStaleMountedFile(t *testing.T) {
 	compose := `services:
   web:
     image: APP
-    volumes: ["./web.conf:/web.conf:ro", "./html:/html:ro", "./app.db:/app.db"]
+    volumes: ["./web.conf:/web.conf:ro", "./b.conf:/b.conf:ro", "./html:/html:ro", "./app.db:/app.db"]
 `
-	v.commit(map[string]string{p + "/compose.yml": compose, p + "/web.conf": "a\n", p + "/html/index.html": "a\n"})
+	v.commit(map[string]string{p + "/compose.yml": compose, p + "/web.conf": "a\n", p + "/b.conf": "a\n", p + "/html/index.html": "a\n"})
 	v.mustApply()
 	warnings := func() string {
 		t.Helper()
@@ -45,8 +45,8 @@ func TestStaleMountedFile(t *testing.T) {
 	if w := warnings(); w != "" {
 		t.Fatalf("only mounted files of the repo count: %s", w)
 	}
-	v.commit(map[string]string{p + "/web.conf": "b\n"})
-	if w := warnings(); w != p+"/web still runs with the old web.conf: vops restart "+p+" web" {
+	v.commit(map[string]string{p + "/web.conf": "b\n", p + "/b.conf": "b\n"})
+	if w := warnings(); w != p+"/web still runs with the old web.conf, b.conf: vops restart "+p+" web" {
 		t.Fatalf("got %q", w)
 	}
 	time.Sleep(1100 * time.Millisecond)

@@ -549,8 +549,8 @@ func (e *Engine) planProject(ctx context.Context, pp *ProjectPlan, src source, d
 		}
 		a := compare(d, pp.actual[sp.Service])
 		if a.Kind == "none" {
-			for _, f := range staleFiles(ctx, src.root, sp.Binds, pp.actual[sp.Service]) {
-				*warns = append(*warns, fmt.Sprintf("%s/%s still runs with the old %s: vops restart %s %s", pp.Path, sp.Service, filepath.Base(f), pp.Path, sp.Service))
+			if files := staleFiles(ctx, src.root, sp.Binds, pp.actual[sp.Service]); len(files) > 0 {
+				*warns = append(*warns, fmt.Sprintf("%s/%s still runs with the old %s: vops restart %s %s", pp.Path, sp.Service, strings.Join(files, ", "), pp.Path, sp.Service))
 			}
 		}
 		order = append(order, a)
@@ -602,7 +602,7 @@ func builtinEnv(project, domain string) map[string]string {
 	return env
 }
 
-// staleFiles lists the bind-mounted files of the repo that changed after a container started. Git replaces a
+// staleFiles names the bind-mounted files of the repo that changed after a container started. Git replaces a
 // changed file, so the container keeps the old one mounted. Dirs show their new files live: they don't count.
 // Only said, never deployed: files feeding the hash would recreate a database over its config.
 func staleFiles(ctx context.Context, root string, binds []string, running []podman.Container) (stale []string) {
@@ -614,7 +614,7 @@ func staleFiles(ctx context.Context, root string, binds []string, running []podm
 			continue
 		}
 		if _, err := git(ctx, root, "ls-files", "--error-unmatch", "--", rel); err == nil { // else data the app writes
-			stale = append(stale, f)
+			stale = append(stale, filepath.Base(f))
 		}
 	}
 	return stale
