@@ -94,6 +94,7 @@ type Container struct {
 	State    string            `json:"State"`
 	Status   string            `json:"Status"`
 	Created  int64             `json:"Created"`
+	Started  int64             `json:"StartedAt"` // unix seconds
 	Labels   map[string]string `json:"Labels"`
 	Exited   bool              `json:"Exited"`
 	ExitCode int               `json:"ExitCode"`

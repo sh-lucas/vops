@@ -547,7 +547,13 @@ func (e *Engine) planProject(ctx context.Context, pp *ProjectPlan, src source, d
 			order = append(order, Action{sp.Service, "none", "waiting approval"}) // no digest on record to keep running
 			continue
 		}
-		order = append(order, compare(d, pp.actual[sp.Service]))
+		a := compare(d, pp.actual[sp.Service])
+		if a.Kind == "none" {
+			for _, f := range staleFiles(ctx, src.root, sp.Binds, pp.actual[sp.Service]) {
+				*warns = append(*warns, fmt.Sprintf("%s/%s still runs with the old %s: vops restart %s %s", pp.Path, sp.Service, filepath.Base(f), pp.Path, sp.Service))
+			}
+		}
+		order = append(order, a)
 	}
 	for _, s := range sortedKeys(pp.actual) {
 		if _, ok := pp.specs[s]; !ok {
@@ -594,6 +600,24 @@ func builtinEnv(project, domain string) map[string]string {
 		env["VOPS_PROJECT_DOMAIN"] = compose.DNSName(project) + "." + domain
 	}
 	return env
+}
+
+// staleFiles lists the bind-mounted files of the repo that changed after a container started. Git replaces a
+// changed file, so the container keeps the old one mounted. Dirs show their new files live: they don't count.
+// Only said, never deployed: files feeding the hash would recreate a database over its config.
+func staleFiles(ctx context.Context, root string, binds []string, running []podman.Container) (stale []string) {
+	for _, f := range binds {
+		rel, err := filepath.Rel(root, f)
+		st, serr := os.Stat(f)
+		if err != nil || !filepath.IsLocal(rel) || serr != nil || !st.Mode().IsRegular() ||
+			!slices.ContainsFunc(running, func(c podman.Container) bool { return c.State == "running" && st.ModTime().Unix() > c.Started }) {
+			continue
+		}
+		if _, err := git(ctx, root, "ls-files", "--error-unmatch", "--", rel); err == nil { // else data the app writes
+			stale = append(stale, f)
+		}
+	}
+	return stale
 }
 
 func compare(d *desired, actual []podman.Container) Action {
