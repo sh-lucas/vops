@@ -5,6 +5,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -320,11 +321,13 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		msg := strings.TrimSpace(string(b))
-		if i := strings.Index(msg, `"error":"`); i >= 0 {
-			msg = strings.TrimSuffix(strings.TrimSuffix(msg[i+9:], "}"), `"`)
+		var e struct {
+			Error string `json:"error"`
 		}
-		return nil, errors.New(msg)
+		if json.Unmarshal(b, &e) != nil || e.Error == "" {
+			e.Error = strings.TrimSpace(string(b))
+		}
+		return nil, errors.New(e.Error)
 	}
 	return resp, nil
 }
