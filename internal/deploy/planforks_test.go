@@ -3,11 +3,13 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sh-lucas/vops/internal/compose"
 	"github.com/sh-lucas/vops/internal/proxy"
 	"github.com/sh-lucas/vops/internal/store"
 )
@@ -81,5 +83,34 @@ func BenchmarkPlan(b *testing.B) {
 		if _, err := e.Plan(context.Background()); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// Networks are read once per project: the ones created on the way count (two keys with one name, vops as external).
+func TestEnsureNetworksSeesItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "podman")
+	script := `#!/bin/sh
+for last; do :; done
+case "$1 $2" in
+"network ls") echo "[]";;
+"network create") mkdir "` + dir + `/net-$last" || exit 1;;
+esac
+`
+	os.WriteFile(bin, []byte(script), 0o755)
+	t.Setenv("VOPS_PODMAN", bin)
+	os.WriteFile(filepath.Join(dir, "compose.yml"), []byte(`services:
+  web: {image: app, networks: [a, b, ext]}
+networks:
+  a: {name: one}
+  b: {name: one}
+  ext: {external: true, name: vops}
+`), 0o644)
+	proj, err := compose.Load(dir, "shop", []string{"compose.yml"}, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Engine{}).ensureNetworks(context.Background(), io.Discard, &ProjectPlan{Path: "shop", nets: proj.NetworkDefs()}, true); err != nil {
+		t.Fatal(err)
 	}
 }

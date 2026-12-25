@@ -254,6 +254,7 @@ func (e *Engine) ensureNetworks(ctx context.Context, w io.Writer, pp *ProjectPla
 		if _, err := podman.Run(ctx, "network", "create", "--label", "vops.shared=1", compose.SharedNetwork); err != nil && !strings.Contains(err.Error(), "already exists") {
 			return err
 		}
+		nets[compose.SharedNetwork] = nil
 	}
 	for _, n := range pp.nets {
 		old, exists := networkHash(nets, n.Name)
@@ -286,6 +287,7 @@ func (e *Engine) ensureNetworks(ctx context.Context, w io.Writer, pp *ProjectPla
 		if _, err := podman.Run(ctx, append(args, n.Name)...); err != nil {
 			return err
 		}
+		nets[n.Name] = map[string]string{LNetHash: n.Hash()} // two keys may have the same name:
 	}
 	return nil
 }
@@ -572,6 +574,7 @@ func (e *Engine) startAs(ctx context.Context, d *desired, canary *store.Release)
 
 var (
 	secretName = regexp.MustCompile(`(?i)(pass|pwd|secret|token|key|cred|private|auth|salt|cookie|url|uri|dsn)`)
+	cloudName  = regexp.MustCompile(`(?i)^(aws|google|gcp|gcloud|azure)_`)                          // a credential helper reads these when podman pulls
 	podmanName = regexp.MustCompile(`(?i)^_?(container|docker|podman|registry|storage|xauth|ssh_)`) // podman or its libraries may read these
 )
 
@@ -579,9 +582,10 @@ var (
 // host while podman starts the container) to podman's environment. sp.Args stays as is: it feeds the hash.
 func hideSecrets(specArgs []string) (args, env []string) {
 	args = slices.Clone(specArgs)
+	pulls := slices.Contains(args, "--pull")
 	for i := 0; i+1 < len(args) && args[i] == "-e"; i += 2 { // spec puts them first
 		k, _, _ := strings.Cut(args[i+1], "=")
-		if _, ours := os.LookupEnv(k); ours || !secretName.MatchString(k) || podmanName.MatchString(k) {
+		if _, ours := os.LookupEnv(k); ours || !secretName.MatchString(k) || podmanName.MatchString(k) || pulls && cloudName.MatchString(k) {
 			continue
 		}
 		env = append(env, args[i+1])

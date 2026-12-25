@@ -138,7 +138,7 @@ func Networks(ctx context.Context) (map[string]map[string]string, error) {
 		Labels map[string]string `json:"labels"`
 	}
 	if out == "" {
-		return nil, nil
+		out = "[]"
 	}
 	if err := json.Unmarshal([]byte(out), &ns); err != nil {
 		return nil, fmt.Errorf("podman network ls: %w", err)
