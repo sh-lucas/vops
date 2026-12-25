@@ -59,7 +59,10 @@ func (e *Engine) holdRelease(ctx context.Context, src source, mode compose.Relea
 		}
 		return e.resolveAt(ctx, src.root, sp, domain, a.Digest)
 	}
-	ran, hasRan := src.ran[sp.Service]
+	if !mode.Gated() {
+		return d, nil
+	}
+	ran, hasRan := src.ran()[sp.Service]
 	in := gateInput{Gated: mode.Gated(), Watch: sp.Watch, HasRan: hasRan, Known: hasRan && ran.Image == sp.Image, Running: src.running[sp.Service],
 		Job: sp.Job, Canaryable: canaryable(sp), Digest: d.digest}
 	if in.Known {

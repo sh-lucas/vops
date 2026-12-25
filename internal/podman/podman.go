@@ -114,6 +114,29 @@ func PS(ctx context.Context, labels ...string) ([]Container, error) {
 	return cs, nil
 }
 
+// Networks lists every network with its labels (one call instead of an inspect per network).
+func Networks(ctx context.Context) (map[string]map[string]string, error) {
+	out, err := Run(ctx, "network", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var ns []struct {
+		Name   string            `json:"name"`
+		Labels map[string]string `json:"labels"`
+	}
+	if out == "" {
+		return nil, nil
+	}
+	if err := json.Unmarshal([]byte(out), &ns); err != nil {
+		return nil, fmt.Errorf("podman network ls: %w", err)
+	}
+	labels := make(map[string]map[string]string, len(ns))
+	for _, n := range ns {
+		labels[n.Name] = n.Labels
+	}
+	return labels, nil
+}
+
 // ImageID returns the id of a local image, or "" if it is not present.
 func ImageID(ctx context.Context, ref string) string {
 	out, err := Run(ctx, "image", "inspect", "--format", "{{.Id}}", ref)

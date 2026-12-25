@@ -245,13 +245,17 @@ func (e *Engine) deployProject(ctx context.Context, w io.Writer, plan *Plan, pp 
 // ensureNetworks creates the shared network and the project's networks. A network whose definition
 // changed is recreated (its containers of this project are removed first; the deploys that follow bring them back).
 func (e *Engine) ensureNetworks(ctx context.Context, w io.Writer, pp *ProjectPlan, recreate bool) error {
-	if _, err := podman.Run(ctx, "network", "exists", compose.SharedNetwork); err != nil {
+	nets, err := podman.Networks(ctx)
+	if err != nil {
+		return err
+	}
+	if _, exists := nets[compose.SharedNetwork]; !exists {
 		if _, err := podman.Run(ctx, "network", "create", "--label", "vops.shared=1", compose.SharedNetwork); err != nil && !strings.Contains(err.Error(), "already exists") {
 			return err
 		}
 	}
 	for _, n := range pp.nets {
-		old, exists := networkHash(ctx, n.Name)
+		old, exists := networkHash(nets, n.Name)
 		if n.External {
 			if !exists {
 				return fmt.Errorf("external network %s does not exist (podman network create %s)", n.Name, n.Name)

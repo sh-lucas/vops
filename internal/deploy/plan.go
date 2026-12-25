@@ -356,6 +356,7 @@ func (e *Engine) plan(ctx context.Context, approve *store.Release) (*Plan, error
 	})
 	slices.Sort(paths)
 	domains := map[string]string{}
+	nets, _ := podman.Networks(ctx) // only to warn about changed ones
 	for _, p := range paths {
 		pp := &ProjectPlan{Path: p, Actions: []Action{}, specs: map[string]*desired{}, actual: actual[p], canaries: canaries[p]}
 		plan.Projects = append(plan.Projects, pp)
@@ -380,7 +381,8 @@ func (e *Engine) plan(ctx context.Context, approve *store.Release) (*Plan, error
 			pp.Error = err.Error()
 			continue
 		}
-		src := source{root: e.Repo, files: files, env: env, pins: pins[p], ran: e.lastImages(p), releases: releases[p], running: map[string]bool{}}
+		src := source{root: e.Repo, files: files, env: env, pins: pins[p], nets: nets, releases: releases[p], running: map[string]bool{}}
+		src.ran = sync.OnceValue(func() map[string]store.DeployImage { return e.lastImages(p) })
 		for svc := range actual[p] {
 			src.running[svc] = true
 		}
@@ -461,10 +463,12 @@ type source struct {
 	services []string             // what a preview is for (empty = every service with x-vops.preview)
 	pins     map[string]store.Pin // image rollback: service -> pinned image (projects only, previews ignore pins)
 
-	ran      map[string]store.DeployImage // what the newest deploy row says each service runs (release holds)
-	releases map[string]store.Release     // repo:tag -> its newest release
-	approve  *store.Release               // being approved: its services run exactly its digest
-	running  map[string]bool              // services with containers
+	nets map[string]map[string]string // podman's networks: name -> labels
+
+	ran      func() map[string]store.DeployImage // what the newest deploy row says each service runs (gated projects only)
+	releases map[string]store.Release            // repo:tag -> its newest release
+	approve  *store.Release                      // being approved: its services run exactly its digest
+	running  map[string]bool                     // services with containers
 }
 
 func (e *Engine) planProject(ctx context.Context, pp *ProjectPlan, src source, domain string, warns *[]string) error {
@@ -505,7 +509,7 @@ func (e *Engine) planProject(ctx context.Context, pp *ProjectPlan, src source, d
 	pp.nets = proj.NetworkDefs()
 	for _, n := range pp.nets {
 		if !n.External {
-			if old, exists := networkHash(ctx, n.Name); exists && old != n.Hash() && !(old == "" && n.Plain()) {
+			if old, exists := networkHash(src.nets, n.Name); exists && old != n.Hash() && !(old == "" && n.Plain()) {
 				*warns = append(*warns, fmt.Sprintf("%s: network %s changed and will be recreated: its containers restart", pp.Path, n.Name))
 			}
 		}
@@ -575,12 +579,9 @@ func (e *Engine) lastImages(project string) map[string]store.DeployImage {
 }
 
 // networkHash returns the vops.nethash label of a network and whether it exists.
-func networkHash(ctx context.Context, name string) (string, bool) {
-	out, err := podman.Run(ctx, "network", "inspect", "--format", `{{index .Labels "`+LNetHash+`"}}`, name)
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimSpace(strings.ReplaceAll(out, "<no value>", "")), true
+func networkHash(nets map[string]map[string]string, name string) (string, bool) {
+	labels, exists := nets[name]
+	return labels[LNetHash], exists
 }
 
 // builtinEnv is available for interpolation in every project.
