@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -90,29 +91,28 @@ func (d *Daemon) journal(ctx context.Context, w http.ResponseWriter, project str
 		matches = append(matches, "SYSLOG_IDENTIFIER=vops."+compose.Slug(project)+"."+s)
 	}
 	args := func(user bool, extra ...string) []string {
-		a := append([]string{"-o", "json", "--no-pager"}, extra...)
+		// --all: without it json has null for a message over 4 KB
+		a := append([]string{"-o", "json", "--no-pager", "--all", "--output-fields=MESSAGE,CONTAINER_NAME"}, extra...)
 		if user {
 			a = append(a, "--user")
 		}
 		return append(a, matches...)
 	}
 	// rootless logs land in the user journal on some systems and in the system one on others
-	user := false
+	user, newest := false, []byte(nil)
 	if os.Getuid() != 0 {
-		out, _ := exec.CommandContext(ctx, "journalctl", args(true, "-n", "1")...).Output()
-		user = len(out) > 0
+		newest, _ = exec.CommandContext(ctx, "journalctl", args(true, "-n", "1")...).Output()
+		user = len(newest) > 0
 	}
 	if !user {
-		if out, _ := exec.CommandContext(ctx, "journalctl", args(false, "-n", "1")...).Output(); len(out) == 0 {
+		if newest, _ = exec.CommandContext(ctx, "journalctl", args(false, "-n", "1")...).Output(); len(newest) == 0 {
 			return false, nil
 		}
 	}
 	if q.Before == "" {
 		// whole-journal bounds for these services, ignoring grep/since/until
-		if out, _ := exec.CommandContext(ctx, "journalctl", args(user, "-r", "-n", "1")...).Output(); len(out) > 0 {
-			if ts, ok := journalTimestamp(out); ok {
-				w.Header().Set("X-Vops-Last", strconv.FormatInt(ts, 10))
-			}
+		if ts, ok := journalTimestamp(newest); ok {
+			w.Header().Set("X-Vops-Last", strconv.FormatInt(ts, 10))
 		}
 		if ts, ok := journalOldest(ctx, args(user)); ok {
 			w.Header().Set("X-Vops-First", strconv.FormatInt(ts, 10))
@@ -164,14 +164,17 @@ func (d *Daemon) journal(ctx context.Context, w http.ResponseWriter, project str
 	if before != "" {
 		w.Header().Set("X-Vops-Before", before)
 	}
-	fw := flushWriter{w}
+	hw := bufio.NewWriterSize(w, 32<<10)
 	for _, l := range shown {
-		fmt.Fprintln(fw, l.text)
+		hw.WriteString(l.text)
+		hw.WriteByte('\n')
 	}
+	hw.Flush()
 	if !q.Follow || q.Before != "" || q.Until != 0 {
 		return true, nil
 	}
-	http.NewResponseController(w).Flush() // send the headers even when there is no history yet
+	http.NewResponseController(w).Flush() // the history, or only the headers when there is none yet
+	fw := flushWriter{w}
 	follow := append([]string{"-f"}, grep...)
 	follow = append(follow, since...)
 	if len(all) > 0 {
@@ -220,18 +223,40 @@ func journalRead(ctx context.Context, args []string, grep string, each func(jlin
 	return nil
 }
 
-// journalTimestamp reads __REALTIME_TIMESTAMP off one "-o json" entry, in unix seconds.
+// journalEntry is the part of a "-o json" entry that is read.
+type journalEntry struct {
+	Cursor    string         `json:"__CURSOR"`
+	Micros    int64          `json:"__REALTIME_TIMESTAMP,string"`
+	Container string         `json:"CONTAINER_NAME"`
+	Message   jsontext.Value `json:"MESSAGE"`
+}
+
+// text decodes the message: a string, or an array of bytes when it isn't printable utf-8 (colored logs).
+func (e *journalEntry) text() string {
+	if e.Message.Kind() == '[' {
+		var bytes []uint16 // []uint8 would be base64
+		if json.Unmarshal(e.Message, &bytes) != nil {
+			return ""
+		}
+		b := make([]byte, len(bytes))
+		for i, x := range bytes {
+			b[i] = byte(x)
+		}
+		return string(b)
+	}
+	var s string
+	json.Unmarshal(e.Message, &s)
+	return s
+}
+
+// journalTimestamp is when one "-o json" entry was logged, in unix seconds.
 func journalTimestamp(raw []byte) (int64, bool) {
 	line, _, _ := bytes.Cut(raw, []byte("\n"))
-	var e map[string]any
+	var e journalEntry
 	if json.Unmarshal(line, &e) != nil {
 		return 0, false
 	}
-	us, err := strconv.ParseInt(fmt.Sprint(e["__REALTIME_TIMESTAMP"]), 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return us / 1_000_000, true
+	return e.Micros / 1_000_000, e.Micros > 0
 }
 
 // journalOldest reads the first matching entry forward, then stops journalctl instead of reading the whole journal.
@@ -259,33 +284,16 @@ func journalOldest(ctx context.Context, args []string) (int64, bool) {
 }
 
 func journalLine(raw []byte, grep string) (jline, bool) {
-	var e map[string]any
+	var e journalEntry
 	if json.Unmarshal(raw, &e) != nil {
 		return jline{}, false
 	}
-	l := jline{cursor: fmt.Sprint(e["__CURSOR"])}
-	msg := ""
-	switch m := e["MESSAGE"].(type) {
-	case string:
-		msg = m
-	case []any: // journald encodes non-utf8 messages as byte arrays
-		b := make([]byte, 0, len(m))
-		for _, x := range m {
-			if f, ok := x.(float64); ok {
-				b = append(b, byte(f))
-			}
-		}
-		msg = string(b)
-	}
-	msg = strings.TrimRight(msg, "\n")
+	l := jline{cursor: e.Cursor}
+	msg := strings.TrimRight(e.text(), "\n")
 	if grep != "" && !strings.Contains(strings.ToLower(msg), strings.ToLower(grep)) {
 		return l, true
 	}
-	ts := ""
-	if us, err := strconv.ParseInt(fmt.Sprint(e["__REALTIME_TIMESTAMP"]), 10, 64); err == nil {
-		ts = time.UnixMicro(us).Format("2006-01-02 15:04:05")
-	}
-	l.text, l.match = ts+" "+fmt.Sprint(e["CONTAINER_NAME"])+" | "+msg, true
+	l.text, l.match = time.UnixMicro(e.Micros).Format("2006-01-02 15:04:05")+" "+e.Container+" | "+msg, true
 	return l, true
 }
 
