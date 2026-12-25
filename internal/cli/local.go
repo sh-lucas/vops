@@ -323,7 +323,9 @@ func cmdSync(g globals, args []string) error {
 		return err
 	}
 	head, _ := output(root, "git", "rev-parse", "HEAD")
-	return applyFlow(g, *yes, head, nil, "sync")
+	err = applyFlow(g, *yes, head, nil, "sync")
+	noteOrigin(root)
+	return err
 }
 
 // resolveBackupConflict finishes a merge whose only conflict is .secrets.age (two laptops committed
@@ -375,6 +377,9 @@ func applyFlow(g globals, yes bool, commit string, projects []string, trigger st
 		return fmt.Errorf("the host is at %.12s, expected %.12s", plan.Commit, commit)
 	}
 	plan.Print(os.Stdout)
+	if commit == "" {
+		noteHost(g, plan.Commit)
+	}
 	if !plan.Changes() {
 		// nothing changes, but the host should record that it matches this commit
 		return forward(g, "apply", append([]string{"--yes", "--commit", plan.Commit, "--trigger", trigger}, projects...), nil, io.Discard)
@@ -420,6 +425,7 @@ func cmdEnv(g globals, args []string) error {
 				if err := syncSecrets(g, r, root, secretsOpts{}); err != nil {
 					warnf("secrets backup: %v", err)
 				}
+				noteOrigin(root)
 			}
 		}
 	}

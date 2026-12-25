@@ -154,7 +154,9 @@ func dispatch(g globals, cmd string, rest []string) (err error) {
 		err = cmdRollback(g, rest)
 	case "preview":
 		err = cmdPreview(g, rest)
-	case "status", "plan", "logs", "restart", "enable", "disable", "registry", "events", "notifications", "audit", "history", "unpin", "releases":
+	case "plan":
+		err = planHere(g, rest)
+	case "status", "logs", "restart", "enable", "disable", "registry", "events", "notifications", "audit", "history", "unpin", "releases":
 		err = forward(g, cmd, rest, os.Stdin, os.Stdout)
 	default:
 		err = fmt.Errorf("unknown command %q\n\n%s", cmd, usage)
