@@ -7,9 +7,7 @@ Ideas with a design sketch. Done things move to README/reference; decisions to r
 What cost time in a real deploy was at vops' edges, not in `sync`/`apply`:
 
 - **TLS/ACME status in the cli.** A failed issuance (Cloudflare 525 for ~5 min, LE answering 405/503) only showed in the proxy's journal; `vops events` had nothing. Record issuance attempts/failures as events, show cert state per host in `vops status` and the dashboard, notify on repeated failure.
-- **Bind-mounted config files don't redeploy.** The plan hashes build contexts (`treeHash`) but not the content of bind-mounted files in the repo, so changing e.g. an Asterisk config needs a manual `vops restart` (and the config ended up duplicated between the app repo and the infra repo). Hash in-repo bind sources into the service's spec.
-- **`vops plan` vs local commits.** After a local commit, `plan` said "nothing to do" (it plans the host's git) and `sync -y` right after created 6 services. Warn when the local HEAD isn't on the host yet, or plan against the local tree.
-- **Host vs origin drift.** `env set` commits `.secrets.age` and `sync` pushes to the host, but nothing pushes to origin: the repo sat "ahead 3" while CI deploys from GitHub. Say it in the output (`not pushed to origin`) or in `vops status`.
+- **Bind-mounted config files don't redeploy.** The plan warns when a mounted file changed (`vops restart`), but not for a mounted dir (e.g. an Asterisk config dir), and it never restarts by itself. An opt-in per service (`x-vops.reload: [./conf]`) could feed the hash without touching databases or existing services.
 - **`vops registry login`** for humans: mint a token over ssh and run `podman login` with it, so nobody pastes the admin password anywhere.
 - **`vops exec <project> <svc> -- cmd`** for bootstrap and maintenance (creating the CRM admin/API key needed ssh + `podman exec`).
 - **Published UDP/TCP ports vs host firewall.** `10000-10099/udp` was published but the host firewall blocked it (fixed with a separate `nixos-rebuild`). The plan should warn when a published port isn't open in the active firewall.
