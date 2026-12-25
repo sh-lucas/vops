@@ -40,6 +40,17 @@ var ctx = context.Background()
 
 // Open opens and migrates the db at path. keyPath holds the AES key for env values; it is created if missing.
 func Open(path, keyPath string) (*DB, error) {
+	// password and token hashes: private even when the dir isn't. sqlite gives -wal and -shm the mode of the db
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
 	dsn := "file:" + path + "?" + strings.Join([]string{
 		"_pragma=foreign_keys(1)", "_pragma=busy_timeout(5000)", "_pragma=journal_mode(WAL)", "_pragma=synchronous(NORMAL)",
 	}, "&")
