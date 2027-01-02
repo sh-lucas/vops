@@ -177,14 +177,19 @@ func TestConnectionCaps(t *testing.T) {
 		t.Fatal("a third connection from the same ip was served")
 	}
 	conns[0].Close()
-	time.Sleep(100 * time.Millisecond)
-	c, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	if err := get(c); err != nil {
-		t.Fatalf("after one closed: %v", err)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) { // the server sees the close a moment later
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = get(c)
+		c.Close()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after one closed: %v", err)
+		}
 	}
 }
 
@@ -352,5 +357,52 @@ func TestNoFailoverOnceWritten(t *testing.T) {
 	}
 	if codes[200] != 1 || codes[502] != 1 || hits.Load() != 1 {
 		t.Fatalf("codes %v, live replica hit %d times", codes, hits.Load())
+	}
+}
+
+// A replica that drops an idle connection makes the Transport write the request again on a new one. The timer of the first write must not cut the answer to the second.
+func TestStreamAfterStaleConnection(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	retried := make(chan struct{})
+	go func() {
+		stale, err := l.Accept()
+		if err != nil {
+			return
+		}
+		br := bufio.NewReader(stale)
+		http.ReadRequest(br)
+		io.WriteString(stale, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+		http.ReadRequest(br) // the second request reuses the connection and gets no answer
+		stale.Close()
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		http.ReadRequest(bufio.NewReader(c))
+		close(retried)
+		io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfirst")
+		time.Sleep(1500 * time.Millisecond) // longer than the timeout
+		io.WriteString(c, " last")
+	}()
+	tb := NewTable()
+	tb.SetRoutes([]Route{{Project: "a", Service: "web", Domains: []string{"a.test"}, Backends: []string{l.Addr().String()}, Limits: &Limits{Timeout: 1}}})
+	srv := httptest.NewServer(Handler(tb))
+	t.Cleanup(srv.Close)
+	srv.Client().Transport.(*http.Transport).DisableKeepAlives = true // or this client retries too, and hides a cut answer
+	for _, want := range []string{"ok", "first last"} {
+		req, _ := http.NewRequest("GET", srv.URL, nil)
+		if code, body := do(t, srv, req); code != 200 || body != want {
+			t.Fatalf("%d %q, want %q", code, body, want)
+		}
+	}
+	select {
+	case <-retried:
+	default:
+		t.Fatal("the request was not written twice: this test checks nothing")
 	}
 }

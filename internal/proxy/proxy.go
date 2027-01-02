@@ -268,6 +268,9 @@ func (h headerTimeout) RoundTrip(r *http.Request) (*http.Response, error) {
 	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) {
 		mu.Lock()
 		defer mu.Unlock()
+		if timer != nil {
+			timer.Stop() // the Transport wrote the request again: an idle connection was already closed
+		}
 		if !done {
 			timer = time.AfterFunc(d, func() { fired.Store(true); cancel() })
 		}
