@@ -209,14 +209,15 @@ func (e *Engine) holdPush(w io.Writer, pp *ProjectPlan, keys []proxy.Key, p regi
 	if mode == "canary" {
 		r.Weight = int64(pp.project.Release.Weight)
 	}
-	if old >= 0 {
-		e.decide(w, pending[old], "superseded", "", "a newer push of "+p.Repo+":"+p.Tag)
-	}
-	id, err := e.DB.AddRelease(r)
+	newer := "a newer push of " + p.Repo + ":" + p.Tag
+	id, err := e.DB.AddRelease(r, newer)
 	if err != nil {
 		fmt.Fprintf(w, "%s: release: %v\n", pp.Path, err)
 		e.DB.Event(pp.Path, "error", "release of %s:%s: %v", p.Repo, p.Tag, err)
 		return nil
+	}
+	if old >= 0 {
+		e.decided(w, pending[old], "superseded", "", newer)
 	}
 	r, _, _ = e.DB.GetRelease(id)
 	msg := fmt.Sprintf("#%d %s:%s %s pushed by %s: waiting approval (%s)", id, p.Repo, p.Tag, shortDigest(p.Digest), cmpOr(p.User, "?"), strings.Join(waits, ", "))
@@ -238,6 +239,12 @@ func (e *Engine) decide(w io.Writer, r store.Release, status, by, note string) b
 	if err != nil || !ok {
 		return false
 	}
+	e.decided(w, r, status, by, note)
+	return true
+}
+
+// decided tells everyone that a pending release was closed.
+func (e *Engine) decided(w io.Writer, r store.Release, status, by, note string) {
 	msg := fmt.Sprintf("#%d %s:%s %s %s", r.ID, r.Repo, r.Tag, shortDigest(r.Digest), status)
 	if by != "" {
 		msg += " by " + by
@@ -249,7 +256,6 @@ func (e *Engine) decide(w io.Writer, r store.Release, status, by, note string) b
 	e.DB.Event(r.Project, "release", "%s", msg)
 	r.Status, r.DecidedBy, r.Note = status, by, note
 	e.released(r, status, note)
-	return true
 }
 
 func (e *Engine) pendingRelease(id int64) (store.Release, error) {

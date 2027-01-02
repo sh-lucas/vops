@@ -54,7 +54,7 @@ type Engine struct {
 	SnapshotDir  string             // where snapshots live (same btrfs as the data); empty disables snapshots
 	SnapshotKeep int                // automatic snapshots kept per project (default 5)
 	SnapshotsOff bool
-	PullAuthFile string
+	PullAuthFile string        // podman authfile (0600) with credentials for PullAddr; not --creds, which shows in ps
 	PreviewDir   string        // previews' git worktrees (~/.vops/previews), same btrfs as the data
 	PreviewMax   int           // previews at once (default 5)
 	PreviewTTL   time.Duration // previews not updated for this long are removed (default 3 days)
@@ -62,7 +62,7 @@ type Engine struct {
 	// Config returns the config in effect (the host lock); ApplyConfig makes a new one take effect.
 	// Both nil means vops.yml is only read for the domain (tests).
 	Config      func() config.Config
-	ApplyConfig func(config.Config, io.Writer) error // podman authfile (0600) with credentials for PullAddr; not --creds, which shows in ps
+	ApplyConfig func(config.Config, io.Writer) error
 
 	// OnDeploy hears every deploy that changed something (err nil = ok) and every failed rollback or preview (notifications)
 	OnDeploy func(project string, err error)

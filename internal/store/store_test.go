@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -191,5 +193,70 @@ func TestDatabaseIsPrivate(t *testing.T) {
 		}
 		db.Close()
 		os.Chmod(path, 0o644)
+	}
+}
+
+// A write that lands between a transaction's read and its first write must not fail it ("database is locked", which busy_timeout doesn't cover).
+func TestConcurrentTransactions(t *testing.T) {
+	db := open(t)
+	mustPut(t, db, User{Name: "ci", Role: Deployer, Global: true}, "token-ci-0123")
+	var wg sync.WaitGroup
+	errs := make(chan error, 400)
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				errs <- db.PutUser(User{Name: "ci", Role: Deployer, Global: true}, "token-ci-0123")
+			}
+		})
+		wg.Go(func() {
+			for range 50 {
+				errs <- db.SetMeta("k", "v")
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	failed := 0
+	for err := range errs {
+		if err != nil {
+			failed++
+			t.Log(err)
+		}
+	}
+	if failed > 0 {
+		t.Fatalf("%d of 400 writes failed", failed)
+	}
+}
+
+// A push that replaces a pending release does it whole: if the new one can't be recorded, the old one still waits.
+func TestReleaseIsReplacedAtOnce(t *testing.T) {
+	db := open(t)
+	add := func(digest, mode string) (int64, error) {
+		return db.AddRelease(Release{Project: "shop", Repo: "shop/web", Tag: "latest", Digest: digest, Mode: mode}, "a newer push")
+	}
+	first, err := add("sha256:aa", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := db.AddRelease(Release{Project: "blog", Repo: "shop/web", Tag: "latest", Digest: "sha256:aa", Mode: "manual"}, "")
+	if _, err := add("sha256:bb", "no such mode"); err == nil {
+		t.Fatal("the CHECK on mode is gone: this test checks nothing")
+	}
+	if r, _, _ := db.GetRelease(first); r.Status != "pending" {
+		t.Fatalf("a failed insert left the earlier release %s and nothing to approve", r.Status)
+	}
+	second, err := add("sha256:bb", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := db.GetRelease(first); r.Status != "superseded" || r.Note != "a newer push" || r.DecidedAt == 0 {
+		t.Fatalf("the earlier release: %+v", r)
+	}
+	var waiting []int64
+	for _, r := range must(db.PendingReleases()) {
+		waiting = append(waiting, r.ID)
+	}
+	if !slices.Equal(waiting, []int64{other, second}) {
+		t.Fatalf("pending: %v, want the other project's and the new one", waiting)
 	}
 }
