@@ -134,7 +134,9 @@ func TestReleaseModes(t *testing.T) {
 	daemon.Wait()
 	split("with the daemon dead")
 	w.startProc("daemon")
-	w.eventually("the proxy in sync again", func() bool { return strings.Contains(w.vops(dev, "status"), "routes)") && !strings.Contains(w.vops(dev, "status"), "out of sync") })
+	w.eventually("the proxy in sync again", func() bool {
+		return strings.Contains(w.vops(dev, "status"), "routes)") && !strings.Contains(w.vops(dev, "status"), "out of sync")
+	})
 	split("after a daemon restart")
 
 	// killed by hand: the monitor rejects the release and removes the canary
