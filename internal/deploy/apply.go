@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -34,7 +35,7 @@ type ApplyOpts struct {
 	Commit   string      // refuse if HEAD is not this commit (what the user confirmed)
 	Projects []string    // only these projects (all if empty)
 	Services []proxy.Key // only these services (all if empty); used by registry push triggers
-	Trigger  string      // for the deploy history: sync | apply | ui | push | unpin (default apply)
+	Trigger  string      // for the deploy history: sync | apply | ui | push | unpin | boot (default apply)
 	Unpin    string      // drop the pins of Services first, saying why (a push brought a newer version, vops unpin)
 
 	noSnapshot bool           // rollback: the data was just restored, no pre-deploy snapshot
@@ -42,7 +43,7 @@ type ApplyOpts struct {
 }
 
 // Triggers are what can start a deploy, as the history records them.
-var Triggers = []string{"sync", "apply", "ui", "push", "unpin", "rollback", "approve"}
+var Triggers = []string{"sync", "apply", "ui", "push", "unpin", "rollback", "approve", "boot"}
 
 func (o ApplyOpts) wantsProject(project string) bool {
 	if len(o.Projects) > 0 && !slices.Contains(o.Projects, project) {
@@ -198,6 +199,10 @@ func (e *Engine) deployProject(ctx context.Context, w io.Writer, plan *Plan, pp 
 						err = serr
 					}
 				}
+			}
+			if err != nil { // what podman kept of it is gone from the host (NixOS: the path of --init after an upgrade): it never starts again
+				log("can't start, creating it again: %v", err)
+				err = e.deploy(ctx, log, pp.specs[a.Service], pp.actual[a.Service])
 			}
 		case "create", "update":
 			err = e.deploy(ctx, log, pp.specs[a.Service], pp.actual[a.Service])
@@ -723,6 +728,7 @@ func (e *Engine) RefreshRoutes(ctx context.Context) error {
 
 // StartStopped starts vops containers of enabled projects that are not running (after a reboot), except held
 // projects. A rolling release the daemon died in loses its new replicas first: they never finished readiness.
+// Those podman can't start are created again when git still defines them the same; else they raise deploy_failed.
 func (e *Engine) StartStopped(ctx context.Context, w io.Writer) {
 	e.lock()
 	defer e.unlock()
@@ -736,6 +742,7 @@ func (e *Engine) StartStopped(ctx context.Context, w io.Writer) {
 		fmt.Fprintf(w, "not starting stopped containers: %v\n", ferr)
 	}
 	cs = e.dropInterrupted(ctx, w, cs)
+	broken := map[string][]proxy.Key{}
 	for _, c := range cs {
 		if c.State == "paused" { // the daemon died while a snapshot had them paused
 			fmt.Fprintf(w, "unpausing %s\n", c.Name())
@@ -754,9 +761,42 @@ func (e *Engine) StartStopped(ctx context.Context, w io.Writer) {
 		fmt.Fprintf(w, "starting %s\n", c.Name())
 		if _, err := podman.Run(ctx, "start", c.ID); err != nil {
 			fmt.Fprintln(w, err)
+			p, svc := c.Labels[LProject], c.Labels[LService]
+			e.DB.Event(p, "error", "%s: can't start after a reboot: %v", svc, err)
+			if k := (proxy.Key{Project: p, Service: svc}); !isCanary(c) && !compose.IsPreview(p) && !slices.Contains(broken[p], k) {
+				broken[p] = append(broken[p], k)
+			}
 		}
 	}
 	e.RefreshRoutes(ctx)
+	if len(broken) == 0 {
+		return
+	}
+	// with the rest up: create them again, unless git has something else for them (only an apply deploys)
+	plan, err := e.plan(ctx, nil)
+	if err != nil {
+		fmt.Fprintln(w, err)
+	}
+	for _, p := range slices.Sorted(maps.Keys(broken)) {
+		var same []proxy.Key
+		if plan != nil {
+			for _, pp := range plan.Projects {
+				for _, a := range pp.Actions {
+					if k := (proxy.Key{Project: p, Service: a.Service}); pp.Path == p && a.Kind == "start" && slices.Contains(broken[p], k) {
+						same = append(same, k)
+					}
+				}
+			}
+		}
+		if len(same) > 0 {
+			if _, err := e.apply(ctx, w, ApplyOpts{Services: same, Trigger: "boot"}); err != nil {
+				fmt.Fprintln(w, err)
+			}
+		}
+		if len(same) < len(broken[p]) {
+			e.deployed(p, errors.New("containers that can't start after a reboot have pending changes: run vops apply"))
+		}
+	}
 }
 
 // dropInterrupted removes, for each service with replicas of two or more hashes (not canaries or jobs), the

@@ -271,6 +271,71 @@ func TestBootDropsInterruptedRollout(t *testing.T) {
 	}
 }
 
+// neverStarts makes `podman start` fail for these containers, like an --init binary an OS upgrade removed.
+func neverStarts(t *testing.T, cs []podman.Container) {
+	t.Helper()
+	script := "#!/bin/sh\n"
+	for _, c := range cs {
+		script += "[ \"$1 $2\" = \"start " + c.ID + "\" ] && { echo 'cannot stat catatonit' >&2; exit 1; }\n"
+	}
+	bin := filepath.Join(t.TempDir(), "podman")
+	if err := os.WriteFile(bin, []byte(script+"exec "+podman.Bin()+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VOPS_PODMAN", bin)
+}
+
+// A container podman can't start any more is created again, by boot and by apply. Boot never deploys a pending
+// change that way: it leaves the container stopped and raises an alert.
+func TestContainerThatCannotStart(t *testing.T) {
+	v := newEnv(t)
+	ctx := context.Background()
+	p, host := v.ns+"/web", "web."+v.ns+".test"
+	v.e.DB.SetEnv(p, "MSG", "v1")
+	v.commit(map[string]string{p + "/compose.yml": "services:\n  app:\n    image: APP\n    environment: [MSG]\n    x-vops: {port: 8080, domains: [" + host + "]}\n"})
+	v.mustApply()
+	var alerts []error
+	v.e.OnDeploy = func(_ string, err error) {
+		if err != nil {
+			alerts = append(alerts, err)
+		}
+	}
+	breakIt := func() {
+		t.Helper()
+		cs := v.containers(p)
+		if len(cs) != 1 {
+			t.Fatalf("%d containers", len(cs))
+		}
+		if _, err := podman.Run(ctx, "stop", "-t", "0", cs[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		neverStarts(t, cs)
+	}
+	serves := func(when string) {
+		t.Helper()
+		if code, body := v.get(host); code != 200 || body != "v1" || len(v.containers(p)) != 1 {
+			t.Fatalf("%s: %d %q, %d containers", when, code, body, len(v.containers(p)))
+		}
+	}
+
+	breakIt()
+	v.e.StartStopped(ctx, io.Discard)
+	serves("boot")
+	breakIt()
+	v.mustApply()
+	serves("apply")
+	if len(alerts) != 0 {
+		t.Fatalf("alerts: %v", alerts)
+	}
+
+	breakIt()
+	v.e.DB.SetEnv(p, "MSG", "v2")
+	v.e.StartStopped(ctx, io.Discard)
+	if ids := running(v.containers(p)); len(ids) != 0 || len(alerts) != 1 {
+		t.Fatalf("pending change: running %v, alerts %v", ids, alerts)
+	}
+}
+
 // A host repo whose HEAD can't be read while projects run is a plan error: apply removes nothing.
 func TestUnreadableHeadRemovesNothing(t *testing.T) {
 	v := newEnv(t)
