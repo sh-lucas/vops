@@ -38,6 +38,8 @@ type Config struct {
 	PreviewMax   int     `yaml:"preview_max"`       // previews on this host at once, default 5 (each one is another database)
 	PreviewTTL   string  `yaml:"preview_ttl"`       // previews not updated for this long are removed, default 3d
 	Secrets      Secrets `yaml:"secrets,omitempty"` // the encrypted backup of env secrets (.secrets.age)
+	// Cloudflare: its edges are in front (believe the client ip they send); certificates by dns-01 when the host has a token.
+	Cloudflare bool `yaml:"cloudflare,omitempty"`
 	// ACMEDirectory overrides the Let's Encrypt directory (staging, pebble in tests).
 	ACMEDirectory string `yaml:"acme_directory,omitempty"`
 }
@@ -151,7 +153,7 @@ func (c Config) Previews() (max int, ttl time.Duration) {
 
 // ProxyListeners reports whether the proxy's sockets or certificates change (the proxy restarts).
 func (c Config) ProxyListeners(o Config) bool {
-	return c.HTTP != o.HTTP || c.HTTPS != o.HTTPS || c.TLS != o.TLS || c.ACMEDirectory != o.ACMEDirectory ||
+	return c.HTTP != o.HTTP || c.HTTPS != o.HTTPS || c.TLS != o.TLS || c.ACMEDirectory != o.ACMEDirectory || c.Cloudflare != o.Cloudflare ||
 		c.TLS == "auto" && c.Email != o.Email
 }
 
@@ -181,6 +183,7 @@ func (c Config) Diff(o Config) []string {
 	add("preview_max", c.PreviewMax, o.PreviewMax)
 	add("preview_ttl", c.PreviewTTL, o.PreviewTTL)
 	add("secrets.recipients", recipientNames(c.Secrets.Recipients), recipientNames(o.Secrets.Recipients))
+	add("cloudflare", c.Cloudflare, o.Cloudflare)
 	add("acme_directory", c.ACMEDirectory, o.ACMEDirectory)
 	return out
 }
@@ -275,6 +278,7 @@ snapshot_keep: 5         # automatic snapshots kept per project
 image_keep: 10           # registry gc keeps the images of the last N deploys per project (rollback, previews)
 preview_max: 5           # previews on this host at once (each one runs its own copy of the databases)
 preview_ttl: 3d          # previews not updated for this long are removed
+# cloudflare: true         # the sites are proxied by Cloudflare: see reference/deploying.md
 # secrets:                 # .secrets.age (env secrets backup) opens with the host's ssh keys; add more people:
 #   recipients: ["ssh-ed25519 AAAA... teammate", "age1..."]
 `, domain, email)

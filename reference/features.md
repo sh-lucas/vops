@@ -119,6 +119,7 @@ Inside a linked repo commands run on the host over ssh (`sync`, `apply` and `ins
 - The daemon sends the routing table on every change and waits for the swap (a switch the proxy never confirms fails and keeps the old replicas). The proxy keeps its last table on disk, so it restarts with the right routes even with the daemon down. `vops status` and the top bar show its state.
 - A replica that refuses connections (stopped, removed) costs a retry on the next replica of its group, not a 502.
 - Per-project limits (`x-vops: {rate: 20/s, burst: 40, max_body: 10MB, timeout: 5m}` at the compose top level): a token bucket per client ip (ipv6: per /64; `429` + `Retry-After`), a body limit (`413`) and a response header timeout (default 60s, then `504`; streams like SSE are never cut), for every routed service and its previews. `vops status` and the project header show what they refused.
+- Behind Cloudflare (`cloudflare: true`): the visitor's real ip for limits and apps, and certificates by DNS (a wildcard for the domain), so the firewall can admit only Cloudflare. See reference/deploying.md.
 - Hardened defaults: 10s and 64KB for request headers, a body silent for 30s is dropped (`408`), at most 256 connections per client ip (ipv6: per /64) and 10000 total. `X-Forwarded-For` is always the client's address.
 
 ## Dashboard

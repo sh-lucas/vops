@@ -94,15 +94,16 @@ func TestProxyListeners(t *testing.T) {
 		change func(*Config)
 		want   bool
 	}{
-		"nothing":   {func(*Config) {}, false},
-		"domain":    {func(c *Config) { c.Domain = "x.com" }, false},
-		"ui":        {func(c *Config) { c.UI = "off" }, false},
-		"snapshots": {func(c *Config) { c.SnapshotKeep = 1 }, false},
-		"http":      {func(c *Config) { c.HTTP = ":8080" }, true},
-		"https":     {func(c *Config) { c.HTTPS = "off" }, true},
-		"tls":       {func(c *Config) { c.TLS = "off" }, true},
-		"email":     {func(c *Config) { c.Email = "d@e.f" }, true},
-		"acme":      {func(c *Config) { c.ACMEDirectory = "https://x/dir" }, true},
+		"nothing":    {func(*Config) {}, false},
+		"domain":     {func(c *Config) { c.Domain = "x.com" }, false},
+		"ui":         {func(c *Config) { c.UI = "off" }, false},
+		"snapshots":  {func(c *Config) { c.SnapshotKeep = 1 }, false},
+		"http":       {func(c *Config) { c.HTTP = ":8080" }, true},
+		"https":      {func(c *Config) { c.HTTPS = "off" }, true},
+		"tls":        {func(c *Config) { c.TLS = "off" }, true},
+		"email":      {func(c *Config) { c.Email = "d@e.f" }, true},
+		"cloudflare": {func(c *Config) { c.Cloudflare = true }, true},
+		"acme":       {func(c *Config) { c.ACMEDirectory = "https://x/dir" }, true},
 	} {
 		next := base
 		c.change(&next)

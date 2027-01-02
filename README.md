@@ -4,7 +4,7 @@ Self-host containers from a git repo. Push compose files over ssh; vops deploys 
 
 - **GitOps:** the repo is the whole state of the server. `vops sync` shows the plan and asks before applying.
 - **Safe deploys:** rolling releases with readiness checks; `vops rollback` restores images *and* data (btrfs, copy-on-write).
-- **Batteries included:** proxy with Let's Encrypt, OCI registry, previews with a copy of prod data, write-only secrets, dashboard, push notifications.
+- **Batteries included:** proxy with Let's Encrypt (also behind Cloudflare), OCI registry, previews with a copy of prod data, write-only secrets, dashboard, push notifications.
 - **Plain linux:** systemd, podman and git. The daemon idles at ~30MB RSS.
 
 ## Quick start

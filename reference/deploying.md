@@ -18,3 +18,19 @@ Save the token shown once. In the application's GitHub Actions secrets, store th
 8. Check `vops status`, `vops logs shop api`, and the public HTTPS endpoints. Confirm the frontend reaches the intended API and complete any application-specific setup, such as creating its first administrator.
 
 By default, later pushes of a watched tag trigger redeploys for services using it in the host's Compose; each image push can deploy separately. `release: manual` waits for approval; `canary` waits for approval before full rollout. Compose changes still need sync. If a service stays `pending create`, inspect the failed deploy, fix the cause, then retry with `vops apply shop` or the infra workflow. A successful image push alone does not confirm a healthy application.
+
+## Behind Cloudflare
+
+For sites proxied by Cloudflare (orange cloud), put `cloudflare: true` in `vops.yml`. It restarts the proxy when applied.
+
+- Limits, login blocking and `X-Forwarded-For` use the visitor's ip (`CF-Connecting-IP`), believed only when the connection comes from Cloudflare's ranges.
+- Certificates by DNS need no port open to Let's Encrypt, so the firewall can let in only Cloudflare. Create an API token with **Zone: Read** and **DNS: Edit** on your zones and store it on the host (it isn't in git nor in `.secrets.age`: keep a copy or create another on a new host):
+
+  ```sh
+  ssh user@host 'umask 077; cat > ~/.vops/cloudflare-token'   # paste it, enter, ctrl-d
+  ```
+
+  Without the token, or for domains outside its zones, certificates come as before and need the host reachable on :80 or :443. Issuance shows in `journalctl --user -u vops-proxy` (no `--user` for root).
+- Use SSL mode **Full (strict)**; *Flexible* loops on the https redirect.
+- Cloudflare's free certificate covers one level: `shop.example.com` works, `web.shop.example.com` doesn't. Give those services a short name in `x-vops.domains`.
+- Free and Pro refuse uploads over 100 MB, and an image layer easily is one: leave `registry.<domain>` unproxied (grey cloud).

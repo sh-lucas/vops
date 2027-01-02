@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,7 +69,8 @@ type Server struct {
 	started time.Time
 	synced  atomic.Int64
 	saveMu  sync.Mutex
-	saved   string // hash of what is on disk
+	saved   string                   // hash of what is on disk
+	dns     atomic.Pointer[dnsCerts] // with `cloudflare: true`
 }
 
 func NewServer(vopsHome, binary string) (*Server, error) {
@@ -106,6 +108,30 @@ func (s *Server) hostPolicy(_ context.Context, host string) error {
 	return fmt.Errorf("vops: unknown host %q", host)
 }
 
+// hosts are the names the proxy serves, the ones certificates are for.
+func (s *Server) hosts() (out []string) {
+	if d := s.domain(); d != "" {
+		out = append(out, "vops."+d, "registry."+d)
+	}
+	for _, r := range s.table.Routes() {
+		out = append(out, r.Domains...)
+	}
+	return out
+}
+
+// certificate serves d's certificates, and next's (autocert) for hosts outside the token's zones.
+func (s *Server) certificate(d *dnsCerts, next func(*tls.ClientHelloInfo) (*tls.Certificate, error)) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		host := Host(hello.ServerName)
+		if s.hostPolicy(hello.Context(), host) == nil && !slices.Equal(hello.SupportedProtos, []string{acme.ALPNProto}) {
+			if c, err := d.get(hello.Context(), host); c != nil || err != nil {
+				return c, err
+			}
+		}
+		return next(hello)
+	}
+}
+
 func (s *Server) status() Status {
 	routes := s.table.Routes()
 	return Status{Version, s.Binary, os.Getpid(), len(routes), Hash(routes), s.started.Unix(), s.synced.Load(), s.table.Limited(), s.table.Canaries()}
@@ -120,6 +146,9 @@ func (s *Server) save() error {
 	h := Hash(routes)
 	if h == s.saved {
 		return nil
+	}
+	if d := s.dns.Load(); d != nil { // maybe new hosts
+		d.kick()
 	}
 	b, err := json.Marshal(tableFile{routes})
 	if err != nil {
@@ -184,6 +213,9 @@ func (s *Server) control() http.Handler {
 		restart := old.ProxyListeners(c)
 		if !restart {
 			s.cfg.Store(&c)
+			if d := s.dns.Load(); d != nil { // maybe another domain
+				d.kick()
+			}
 		}
 		json.MarshalWrite(w, map[string]bool{"restart": restart})
 		if restart {
@@ -312,6 +344,8 @@ type connLimiter struct {
 	mu    sync.Mutex
 	total int
 	perIP map[string]int
+
+	cloudflare bool // its edges carry many visitors each: only the total counts for them
 }
 
 // limitListener closes accepted connections past the caps right away.
@@ -328,7 +362,7 @@ func (ll limitListener) Accept() (net.Conn, error) {
 		}
 		ip := clientKey(c.RemoteAddr().String())
 		ll.l.mu.Lock()
-		ok := ll.l.total < MaxConns && ll.l.perIP[ip] < MaxConnsPerIP
+		ok := ll.l.total < MaxConns && (ll.l.perIP[ip] < MaxConnsPerIP || ll.l.cloudflare && fromCloudflare(c.RemoteAddr().String()))
 		if ok {
 			ll.l.total++
 			ll.l.perIP[ip]++
@@ -410,7 +444,10 @@ func (s *Server) Run(ctx context.Context) error {
 	serve("control", cl, s.control(), nil)
 
 	main := s.handler()
-	conns := &connLimiter{perIP: map[string]int{}} // shared by http and https
+	conns := &connLimiter{perIP: map[string]int{}, cloudflare: cfg.Cloudflare} // shared by http and https
+	if cfg.Cloudflare {
+		main = realClient(main)
+	}
 	listen := func(addr string) (net.Listener, error) {
 		if addr == "" || addr == "off" {
 			return nil, nil
@@ -437,6 +474,12 @@ func (s *Server) Run(ctx context.Context) error {
 			return fmt.Errorf("https: %w", err)
 		}
 		tlsCfg := m.TLSConfig()
+		if cfg.Cloudflare {
+			d := newDNSCerts(s.Home, cfg.Email, cfg.ACMEDirectory, s.domain, s.hosts)
+			s.dns.Store(d)
+			go d.run(ctx)
+			tlsCfg.GetCertificate = s.certificate(d, m.GetCertificate)
+		}
 		tlsCfg.MinVersion = tls.VersionTLS12
 		serve("https", l, hsts(main), tlsCfg)
 		if l, err := listen(cfg.HTTP); err != nil {
