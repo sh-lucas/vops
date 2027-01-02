@@ -390,7 +390,10 @@ func (p *Port) UnmarshalYAML(n *yaml.Node) error {
 		if !ok {
 			return fmt.Errorf("line %d: invalid port %q", n.Line, n.Value)
 		}
-		p.HostIP, parts = ip, strings.Split(strings.TrimPrefix(rest, ":"), ":")
+		if parts = strings.Split(strings.TrimPrefix(rest, ":"), ":"); len(parts) > 2 {
+			return fmt.Errorf("line %d: invalid port %q", n.Line, n.Value)
+		}
+		p.HostIP = ip
 	}
 	switch len(parts) {
 	case 1:
@@ -400,6 +403,9 @@ func (p *Port) UnmarshalYAML(n *yaml.Node) error {
 	case 3:
 		p.HostIP, p.Published, p.Target = parts[0], parts[1], parts[2]
 	default:
+		return fmt.Errorf("line %d: invalid port %q", n.Line, n.Value)
+	}
+	if p.Target == "" {
 		return fmt.Errorf("line %d: invalid port %q", n.Line, n.Value)
 	}
 	return nil
