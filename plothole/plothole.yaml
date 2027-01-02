@@ -24,8 +24,6 @@ inputs:
   store.Push:
     - ["sha256:aa"]
     - ["sha256:bb"]
-seeds:
-  only_files: true # the made-up rows break a trigger (a global user has no repo list): start from PlotholeSeed
 state:
   log_tables: [audit_log]
 search:
