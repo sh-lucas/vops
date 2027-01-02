@@ -202,7 +202,7 @@ func readBackup(r io.Reader, check func(BackupManifest) error, open func(BackupV
 		pipe  io.WriteCloser
 		wait  func() error
 		done  = map[string]bool{}
-		links = map[string]bool{} // symlinks of the current volume
+		links = map[string]bool{} // symlinks of the current volume, and hard links to them
 	)
 	finish := func() error {
 		if pipe == nil {
@@ -279,7 +279,7 @@ func readBackup(r io.Reader, check func(BackupManifest) error, open func(BackupV
 		if underLink(links, rel) || links[rel] {
 			return fail(fmt.Errorf("%q: goes through or replaces a symlink of the archive", h.Name))
 		}
-		if h.Typeflag == tar.TypeSymlink {
+		if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink && links[h.Linkname] {
 			links[rel] = true
 		}
 		h.Name = rel

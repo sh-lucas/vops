@@ -139,6 +139,7 @@ func TestReadBackup(t *testing.T) {
 		{"hard link traversal", backup(t, &m, entry{name: "0-vops-shop-db/h", typ: tar.TypeLink, link: "0-vops-shop-db/../../x"}), "leaves its volume", nil},
 		{"through a symlink", backup(t, &m, entry{name: "0-vops-shop-db/l", typ: tar.TypeSymlink, link: "/etc"}, entry{name: "0-vops-shop-db/l/cron.d/x", body: "x"}), "symlink", nil},
 		{"replacing a symlink", backup(t, &m, entry{name: "0-vops-shop-db/l", typ: tar.TypeSymlink, link: "/etc"}, entry{name: "0-vops-shop-db/l", typ: tar.TypeDir}), "symlink", nil},
+		{"through a hard link to a symlink", backup(t, &m, entry{name: "0-vops-shop-db/l", typ: tar.TypeSymlink, link: "/etc"}, entry{name: "0-vops-shop-db/h", typ: tar.TypeLink, link: "0-vops-shop-db/l"}, entry{name: "0-vops-shop-db/h/cron.d/x", body: "x"}), "symlink", nil},
 		{"not grouped", backup(t, &m, entry{name: "0-vops-shop-db/a", body: "x"}, entry{name: "1-shop_files/b", body: "x"}, entry{name: "0-vops-shop-db/c", body: "x"}), "not together", nil},
 	} {
 		if _, err := read(t, c.data, c.allowed...); err == nil || !strings.Contains(err.Error(), c.want) {

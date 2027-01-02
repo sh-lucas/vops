@@ -173,6 +173,7 @@ func TestLoadErrors(t *testing.T) {
 		"bad duration":     {"p", "services:\n  a:\n    image: x\n    stop_grace_period: soon\n", "duration"},
 		"network_mode":     {"p", "services:\n  a:\n    image: x\n    network_mode: service:b\n", "network_mode"},
 		"top-level secret": {"p", "services:\n  a:\n    image: x\nsecrets: {}\n", "secrets"},
+		"open ipv6 port":   {"p", "services:\n  a:\n    image: x\n    ports: [\"[::1:80:80\"]\n", "invalid port"},
 	} {
 		p, err := load(t, c.path, c.yml, nil)
 		if err == nil {
