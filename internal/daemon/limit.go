@@ -19,8 +19,13 @@ type authLimiter struct {
 }
 
 type authFails struct {
-	n     int // failures and checks in flight
-	until time.Time
+	n      int       // failures
+	flying int       // checks in flight: they count as failures until they end
+	until  time.Time // the failures are forgiven then
+}
+
+func (f *authFails) idle(now time.Time) bool {
+	return f.flying == 0 && (f.n == 0 || now.After(f.until))
 }
 
 const (
@@ -48,12 +53,12 @@ func (l *authLimiter) check(r *http.Request, fn func() bool) (ok, blocked bool, 
 	now := l.now()
 	f := l.m[key]
 	if f != nil && now.After(f.until) {
-		f = nil
+		f.n = 0
 	}
 	if f == nil {
 		if len(l.m) > 10000 {
 			for k, x := range l.m {
-				if now.After(x.until) {
+				if x.idle(now) {
 					delete(l.m, k)
 				}
 			}
@@ -61,24 +66,28 @@ func (l *authLimiter) check(r *http.Request, fn func() bool) (ok, blocked bool, 
 		f = &authFails{}
 		l.m[key] = f
 	}
-	if f.n >= authMaxFails {
+	if f.n+f.flying >= authMaxFails {
 		l.mu.Unlock()
 		return false, false, errTooManyFails
 	}
-	f.n++
-	f.until = now.Add(authWindow)
+	f.flying++
 	l.mu.Unlock()
 
-	if ok = l.run(fn); ok {
-		l.mu.Lock()
-		f.n-- // a success gives its attempt back, but doesn't forgive earlier failures
-		l.mu.Unlock()
-		return true, false, nil
-	}
+	ok = l.run(fn)
 	l.mu.Lock()
-	blocked = f.n == authMaxFails
-	l.mu.Unlock()
-	return false, blocked, nil
+	defer l.mu.Unlock()
+	now = l.now()
+	f.flying--
+	if !ok {
+		f.n++
+		f.until = now.Add(authWindow)
+		return false, f.n == authMaxFails, nil
+	}
+	// a success doesn't forgive earlier failures, nor keeps them alive
+	if f.idle(now) {
+		delete(l.m, key)
+	}
+	return true, false, nil
 }
 
 func (l *authLimiter) run(fn func() bool) bool {

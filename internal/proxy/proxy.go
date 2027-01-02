@@ -262,14 +262,27 @@ func (h headerTimeout) RoundTrip(r *http.Request) (*http.Response, error) {
 	var (
 		mu    sync.Mutex
 		timer *time.Timer
+		round int // of the timer that counts: Stop can't take back one already firing
 		done  bool
-		fired atomic.Bool
+		fired bool
 	)
-	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) {
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
 		mu.Lock()
 		defer mu.Unlock()
-		if !done {
-			timer = time.AfterFunc(d, func() { fired.Store(true); cancel() })
+		if timer != nil {
+			timer.Stop() // the Transport wrote the request again: an idle connection was already closed
+		}
+		round++
+		if !done && info.Err == nil {
+			mine := round
+			timer = time.AfterFunc(d, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if !done && mine == round {
+					fired = true
+					cancel()
+				}
+			})
 		}
 	}}
 	resp, err := h.rt.RoundTrip(r.WithContext(httptrace.WithClientTrace(ctx, trace)))
@@ -278,8 +291,9 @@ func (h headerTimeout) RoundTrip(r *http.Request) (*http.Response, error) {
 	if timer != nil {
 		timer.Stop()
 	}
+	timedOut := fired
 	mu.Unlock()
-	if fired.Load() {
+	if timedOut {
 		if err == nil {
 			resp.Body.Close()
 		}

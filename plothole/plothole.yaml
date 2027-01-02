@@ -1,0 +1,38 @@
+version: 1
+module: ..
+engine: sqlite
+invariants: invariants.sql
+entries:
+  include: ^store\.(PutAdmin|PutDeployer|RemoveUser|Login|Subscribe|Toggle|Push|Approve|Reject|Fail|Schedule)$
+inputs:
+  store.PutAdmin:
+    - [admin, "admin password 2"]
+    - [ops, "ops password 12"]
+  store.PutDeployer:
+    - [admin, "token-admin-012", true, ""]
+    - [ops, "token-ops-01234", false, shop/web]
+    - [ops, "", true, ""]
+  store.RemoveUser:
+    - [admin]
+    - [ops]
+  store.Login:
+    - [admin, "admin password 1"]
+    - [ops, "ops password 12"]
+  store.Subscribe:
+    - [admin, "https://push.test/1"]
+    - [ops, "https://push.test/1"]
+  store.Push:
+    - ["sha256:aa"]
+    - ["sha256:bb"]
+seeds:
+  only_files: true # the made-up rows break a trigger (a global user has no repo list): start from PlotholeSeed
+state:
+  log_tables: [audit_log]
+search:
+  reach_depth: 5
+  reach_states: 400
+  race_states: 20
+  no_legal: true
+  timeout: 50s
+policy:
+  fail_on: [reachable, race, partial, fault, weak, uncovered]

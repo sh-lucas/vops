@@ -53,6 +53,7 @@ func Open(path, keyPath string) (*DB, error) {
 	}
 	dsn := "file:" + path + "?" + strings.Join([]string{
 		"_pragma=foreign_keys(1)", "_pragma=busy_timeout(5000)", "_pragma=journal_mode(WAL)", "_pragma=synchronous(NORMAL)",
+		"_txlock=immediate", // a transaction that reads, then writes fails at once if someone wrote in between: busy_timeout only waits for a lock taken up front
 	}, "&")
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -601,8 +602,8 @@ func (d *DB) SnapshotsToPrune(project string, keep int) ([]Snapshot, error) {
 
 func (d *DB) DeleteSnapshot(id int64) error { return d.q.DeleteSnapshot(ctx, id) }
 
-// pbkdf2 iterations for admin passwords
-const pbkdf2Iter = 600_000
+// pbkdf2 iterations for admin passwords (a var only for `just plothole`, which logs in thousands of times)
+var pbkdf2Iter = 600_000
 
 // ---- previews
 
@@ -809,10 +810,31 @@ func (d *DB) DeletePin(project, service string) (bool, error) {
 
 type Release = queries.Release
 
-// AddRelease records a pending release and returns its id.
-func (d *DB) AddRelease(r Release) (int64, error) {
-	return d.q.CreateRelease(ctx, queries.CreateReleaseParams{Project: r.Project, Repo: r.Repo, Tag: r.Tag, Digest: r.Digest, Mode: r.Mode,
+// AddRelease records a pending release and returns its id. One still pending for the same project and repo:tag is superseded (note says why), both or neither.
+func (d *DB) AddRelease(r Release, note string) (int64, error) {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	q := d.q.WithTx(tx)
+	pending, err := q.PendingReleases(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range pending {
+		if p.Project == r.Project && p.Repo == r.Repo && p.Tag == r.Tag {
+			if _, err := q.DecideRelease(ctx, queries.DecideReleaseParams{Status: "superseded", DecidedAt: now(), Note: note, ID: p.ID}); err != nil {
+				return 0, err
+			}
+		}
+	}
+	id, err := q.CreateRelease(ctx, queries.CreateReleaseParams{Project: r.Project, Repo: r.Repo, Tag: r.Tag, Digest: r.Digest, Mode: r.Mode,
 		Weight: r.Weight, PushedBy: r.PushedBy, CreatedAt: now()})
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
 // GetRelease returns a release; found is false when it doesn't exist.

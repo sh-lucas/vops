@@ -278,6 +278,45 @@ func TestAuthLimiter(t *testing.T) {
 	}
 }
 
+// Only failures count: logging in often doesn't keep an old failure alive, and the client that is refused is logged once.
+func TestAuthLimiterForgivesOldFailures(t *testing.T) {
+	l := newAuthLimiter()
+	clock := time.Now()
+	l.now = func() time.Time { return clock }
+	r := httptest.NewRequest("GET", "/", nil)
+	try := func(right bool) (blocked bool, err error) {
+		_, blocked, err = l.check(r, func() bool { return right })
+		return blocked, err
+	}
+	for day := range 3 * authMaxFails { // a typo, then right passwords all through the window
+		if _, err := try(false); err != nil {
+			t.Fatalf("typo %d: %v", day, err)
+		}
+		for range 4 {
+			clock = clock.Add(authWindow / 3)
+			if _, err := try(true); err != nil {
+				t.Fatalf("right password after typo %d: %v", day, err)
+			}
+		}
+	}
+	said := 0
+	for range authMaxFails {
+		if blocked, _ := try(false); blocked {
+			said++
+		}
+	}
+	if _, err := try(true); err == nil || said != 1 {
+		t.Fatalf("after %d failures in a row: %v, reported %d times", authMaxFails, err, said)
+	}
+	clock = clock.Add(authWindow + time.Second)
+	if _, err := try(true); err != nil {
+		t.Fatalf("after the window: %v", err)
+	}
+	if len(l.m) != 0 {
+		t.Fatalf("%d clients remembered with nothing against them", len(l.m))
+	}
+}
+
 // Parallel guesses can't get past the limit: an attempt is reserved before the password is checked.
 func TestAuthLimiterParallel(t *testing.T) {
 	l := newAuthLimiter()

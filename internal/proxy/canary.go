@@ -49,14 +49,14 @@ func canaryGroup(w http.ResponseWriter, r *http.Request, c *Canary) (on, done bo
 	return on, false
 }
 
-// statusWriter remembers the status a response got (502s of the ErrorHandler included).
+// statusWriter remembers the final status a response got (502s of the ErrorHandler included, 103s not).
 type statusWriter struct {
 	http.ResponseWriter
 	code int
 }
 
 func (s *statusWriter) WriteHeader(code int) {
-	if s.code == 0 {
+	if s.code == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.code = code
 	}
 	s.ResponseWriter.WriteHeader(code)

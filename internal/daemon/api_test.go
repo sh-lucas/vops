@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -173,5 +174,25 @@ func TestWriteJSONInvalidUTF8(t *testing.T) {
 	}
 	if got := trunc("ação", 2); got != "a" {
 		t.Fatalf("trunc cut a rune: %q", got)
+	}
+}
+
+// Navigation can't log anyone in or out: a link or a redirect carries no X-Vops header, and only a GET goes without it.
+func TestLoginAndLogoutArePostOnly(t *testing.T) {
+	d := testDaemon(t)
+	h := d.UIHandler()
+	d.DB.PutUser(store.User{Name: "admin", Role: store.Admin}, "admin password 1")
+	_, cookie := login(t, h, "admin", "admin password 1")
+	for _, path := range []string{"/api/logout", "/api/login"} {
+		r := httptest.NewRequest("GET", "http://vops.test"+path, strings.NewReader(`{"user":"admin","password":"admin password 1"}`))
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusMethodNotAllowed || len(w.Result().Cookies()) != 0 {
+			t.Errorf("GET %s: %d, cookies %v", path, w.Code, w.Result().Cookies())
+		}
+	}
+	if w := call(h, "GET", "/api/users", "", cookie); w.Code != 200 {
+		t.Fatalf("a GET ended the session: %d", w.Code)
 	}
 }

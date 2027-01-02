@@ -52,6 +52,30 @@ func TestCanaryCountersConcurrentFirstRequests(t *testing.T) {
 	}
 }
 
+// The status that counts is the final one: a 103 before a 503 doesn't hide the error.
+func TestCanaryCountsTheFinalStatus(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(up.Close)
+	tb := NewTable()
+	addr := strings.TrimPrefix(up.URL, "http://")
+	tb.SetRoutes([]Route{{Project: "a", Service: "web", Domains: []string{"a.test"}, Backends: []string{addr}, Canary: &Canary{ID: 1, Weight: 100, Backends: []string{addr}}}})
+	done := make(chan struct{})
+	h := Handler(tb)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { defer close(done); h.ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+	req, _ := http.NewRequest("GET", srv.URL, nil)
+	if code, body := do(t, srv, req); code != 503 {
+		t.Fatalf("%d %q", code, body)
+	}
+	<-done
+	if got := tb.Canaries()["a/web"].Canary; got != (Counts{1, 1}) {
+		t.Fatalf("counts: %+v", got)
+	}
+}
+
 // Tables without canaries hash and serialize as before canaries existed: a daemon and a proxy of different
 // versions must agree on them, and routes.json from an older proxy still loads.
 func TestHashWithoutCanaries(t *testing.T) {

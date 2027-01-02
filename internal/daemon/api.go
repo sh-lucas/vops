@@ -900,6 +900,11 @@ func (d *Daemon) sessionAuth(api http.Handler) http.Handler {
 			httpErr(w, http.StatusForbidden, "missing X-Vops header")
 			return
 		}
+		if (r.URL.Path == "/api/login" || r.URL.Path == "/api/logout") && r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			httpErr(w, http.StatusMethodNotAllowed, "use POST")
+			return
+		}
 		switch r.URL.Path {
 		case "/api/login":
 			var in struct{ User, Password string }

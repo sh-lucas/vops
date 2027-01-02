@@ -11,6 +11,10 @@ test:
     go test -race -timeout 40m $(go list ./... | grep -v /e2e$)
     go test -race -timeout 40m -count=1 ./e2e  # it builds the binary: a cached pass may be stale
 
+# state rules of the store (plothole/invariants.sql), about 15s
+plothole:
+    go run github.com/sh-lucas/plothole/cmd/plothole@latest check -c plothole/plothole.yaml
+
 release:
     for arch in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version={{version}}" -o dist/vops-linux-$arch ./cmd/vops; done
 

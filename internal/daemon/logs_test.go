@@ -40,6 +40,18 @@ func TestJournalLongAndRawLines(t *testing.T) {
 	}
 }
 
+// watchedRecorder tells saw what the body is after each write.
+type watchedRecorder struct {
+	*httptest.ResponseRecorder
+	saw func(body string)
+}
+
+func (w *watchedRecorder) Write(b []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(b)
+	w.saw(w.Body.String())
+	return n, err
+}
+
 // TestJournalPaging writes lines to the real journal (skipped without one) and pages back through them.
 func TestJournalPaging(t *testing.T) {
 	if _, err := exec.LookPath("systemd-cat"); err != nil {
@@ -102,15 +114,18 @@ func TestJournalPaging(t *testing.T) {
 	}
 
 	// follow: the last lines, then new ones as they come
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		late := exec.Command("systemd-cat", "-t", "vops."+project+".svc")
-		late.Stdin = strings.NewReader("late line\n")
-		late.Run()
-	}()
-	rec := httptest.NewRecorder()
+	rec := &watchedRecorder{ResponseRecorder: httptest.NewRecorder(), saw: func(out string) {
+		switch {
+		case strings.HasSuffix(out, "late line\n"):
+			cancel()
+		case strings.HasSuffix(out, "line 24\n"): // the history is out: write while it follows
+			late := exec.Command("systemd-cat", "-t", "vops."+project+".svc")
+			late.Stdin = strings.NewReader("late line\n")
+			late.Run()
+		}
+	}}
 	d.journal(ctx, rec, project, []string{"svc"}, logQuery{N: 2, Follow: true})
 	if out := rec.Body.String(); strings.Count(out, "\n") != 3 || !strings.Contains(out, "line 24") || !strings.HasSuffix(out, "| late line\n") {
 		t.Fatalf("follow:\n%s", out)
@@ -141,11 +156,11 @@ func TestJournalPaging(t *testing.T) {
 		t.Fatalf("since %d: %v", cut, newer)
 	}
 
-	rec = httptest.NewRecorder()
-	if _, err := d.journal(context.Background(), rec, project, []string{"svc"}, logQuery{N: 100, Since: cut}); err != nil {
+	bounds := httptest.NewRecorder()
+	if _, err := d.journal(context.Background(), bounds, project, []string{"svc"}, logQuery{N: 100, Since: cut}); err != nil {
 		t.Fatal(err)
 	}
-	first, last := rec.Header().Get("X-Vops-First"), rec.Header().Get("X-Vops-Last")
+	first, last := bounds.Header().Get("X-Vops-First"), bounds.Header().Get("X-Vops-Last")
 	if first == "" || last == "" {
 		t.Fatalf("first/last headers missing: %q %q", first, last)
 	}
