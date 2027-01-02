@@ -14,11 +14,11 @@ import (
 func TestRestartSurvivesDisconnect(t *testing.T) {
 	d := testDaemon(t)
 	dir := t.TempDir()
-	stopped, started, bin := filepath.Join(dir, "stopped"), filepath.Join(dir, "started"), filepath.Join(dir, "podman")
+	stopped, left, started, bin := filepath.Join(dir, "stopped"), filepath.Join(dir, "left"), filepath.Join(dir, "started"), filepath.Join(dir, "podman")
 	script := `#!/bin/sh
 case "$1" in
 ps) echo '[{"Id":"0123456789abcdef","State":"running","Labels":{"vops.project":"shop","vops.service":"web"}}]';;
-restart) touch ` + stopped + `; sleep 0.3; touch ` + started + `;;
+restart) touch ` + stopped + `; while [ ! -e ` + left + ` ]; do sleep 0.01; done; sleep 0.2; touch ` + started + `;;
 esac
 `
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
@@ -34,6 +34,7 @@ esac
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
+		os.WriteFile(left, nil, 0o644) // the restart goes on only now: the client is always gone in the middle of it
 	}()
 	r := httptest.NewRequest("POST", "http://vops/api/restart", strings.NewReader(`{"project":"shop","service":"web"}`)).WithContext(ctx)
 	r.Header.Set("X-Vops", "1")
