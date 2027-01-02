@@ -318,8 +318,13 @@ func TestContainerThatCannotStart(t *testing.T) {
 		}
 	}
 
+	// the proxy isn't up yet at boot: the new container stays all the same
+	ConfirmWait = time.Second
+	t.Cleanup(func() { ConfirmWait = 10 * time.Second; v.e.Routes.OnChange = nil })
 	breakIt()
+	v.e.Routes.OnChange = func() error { return errors.New("proxy.sock: connection refused") }
 	v.e.StartStopped(ctx, io.Discard)
+	v.e.Routes.OnChange = nil
 	serves("boot")
 	breakIt()
 	v.mustApply()

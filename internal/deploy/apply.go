@@ -38,6 +38,7 @@ type ApplyOpts struct {
 	Trigger  string      // for the deploy history: sync | apply | ui | push | unpin | boot (default apply)
 	Unpin    string      // drop the pins of Services first, saying why (a push brought a newer version, vops unpin)
 
+	startOnly  bool           // boot: what git defines differently stays as it is, and is an error
 	noSnapshot bool           // rollback: the data was just restored, no pre-deploy snapshot
 	approve    *store.Release // its services run exactly its digest (Approve)
 }
@@ -150,6 +151,11 @@ func (e *Engine) deployProject(ctx context.Context, w io.Writer, plan *Plan, pp 
 		e.DB.Event(pp.Path, "config", "limits: %s", pp.Limits)
 	}
 	var errs []error
+	if opts.startOnly && slices.ContainsFunc(pp.Actions, func(a Action) bool {
+		return a.Kind != "none" && a.Kind != "start" && opts.wants(pp.Path, a.Service)
+	}) {
+		return errors.New("containers can't start after a reboot and have pending changes: run vops apply")
+	}
 	// previews are disposable copies: no pre-deploy snapshots of them. Before the networks: a changed one removes containers
 	if !compose.IsPreview(pp.Path) && !opts.noSnapshot && slices.ContainsFunc(pp.Actions, func(a Action) bool {
 		return (a.Kind == "create" || a.Kind == "update") && opts.wants(pp.Path, a.Service)
@@ -375,7 +381,8 @@ func (e *Engine) deploy(ctx context.Context, log func(string, ...any), d *desire
 		return err
 	}
 	key := proxy.Key{Project: sp.Project, Service: sp.Service}
-	rolling := sp.Strategy == "rolling" && len(old) > 0
+	// stopped replicas serve nothing: no reason to keep them, or to fail the new ones when the proxy is down
+	rolling := sp.Strategy == "rolling" && slices.ContainsFunc(old, func(c podman.Container) bool { return c.State == "running" })
 	if !rolling && len(old) > 0 {
 		log("stopping %d old replica(s)", len(old))
 		e.Routes.Set(key, nil, nil)
@@ -769,32 +776,10 @@ func (e *Engine) StartStopped(ctx context.Context, w io.Writer) {
 		}
 	}
 	e.RefreshRoutes(ctx)
-	if len(broken) == 0 {
-		return
-	}
-	// with the rest up: create them again, unless git has something else for them (only an apply deploys)
-	plan, err := e.plan(ctx, nil)
-	if err != nil {
-		fmt.Fprintln(w, err)
-	}
+	// with the rest up, create them again
 	for _, p := range slices.Sorted(maps.Keys(broken)) {
-		var same []proxy.Key
-		if plan != nil {
-			for _, pp := range plan.Projects {
-				for _, a := range pp.Actions {
-					if k := (proxy.Key{Project: p, Service: a.Service}); pp.Path == p && a.Kind == "start" && slices.Contains(broken[p], k) {
-						same = append(same, k)
-					}
-				}
-			}
-		}
-		if len(same) > 0 {
-			if _, err := e.apply(ctx, w, ApplyOpts{Services: same, Trigger: "boot"}); err != nil {
-				fmt.Fprintln(w, err)
-			}
-		}
-		if len(same) < len(broken[p]) {
-			e.deployed(p, errors.New("containers that can't start after a reboot have pending changes: run vops apply"))
+		if _, err := e.apply(ctx, w, ApplyOpts{Services: broken[p], Trigger: "boot", startOnly: true}); err != nil {
+			fmt.Fprintln(w, err)
 		}
 	}
 }
